@@ -1,138 +1,135 @@
-import {
-  ActivityIndicator,
-  Pressable,
-  Text,
-  TextInput,
-  View,
-} from 'react-native'
-import { Stack, useRouter } from 'expo-router'
-import { zodResolver } from '@hookform/resolvers/zod'
-import { Controller, useForm } from 'react-hook-form'
-import { useAuthenticated, useChangePassword } from '@nhost/react'
-import { z } from 'zod'
+import { useEffect, useRef, useState } from 'react'
+import { ActivityIndicator, View, type TextInput } from 'react-native'
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
+import { useChangePassword } from '@nhost/react'
 
-import { AuthHeroLayout } from '@/components/auth/AuthHeroLayout'
-import { PasswordInput } from '@/components/ui/PasswordInput'
-import { BRAND_PRIMARY } from '@/constants/brand'
-import { SCREEN_HOME, SCREEN_LOGIN } from '@/constants/screens'
+import { AuthCircleBadge, AuthScreen, PasswordCheck } from '@/components/auth/AuthScreen'
+import { Button } from '@/components/ui/Button'
+import { PasswordField } from '@/components/ui/PasswordField'
+import { BRAND_PRIMARY, SURFACE_CARD } from '@/constants/brand'
+import { SCREEN_FORGOT_PASSWORD, SCREEN_HOME } from '@/constants/screens'
 import { minimumPassword } from '@/constants/validation'
+import { useAuth } from '@/hooks/useAuth'
+import { clearGuestBrowseEnabled } from '@/lib/guestBrowse'
+import { nhost } from '@/lib/nhost'
+import { firstSegmentParam } from '@/lib/routeParams'
 import { toast } from '@/utils/toast'
 
-const schema = z
-  .object({
-    password: z.string().min(minimumPassword, `Use at least ${minimumPassword} characters`),
-    confirm: z.string().min(1, 'Confirm your new password'),
-  })
-  .refine((d) => d.password === d.confirm, { message: 'Passwords do not match', path: ['confirm'] })
+type LinkState = 'checking' | 'ready' | 'expired'
 
-type Form = z.infer<typeof schema>
-
-const inputClass =
-  'mb-1 rounded-[10px] border border-[#797979] bg-white px-4 py-3 text-base text-gray-900'
-
-export default function ResetPasswordScreen() {
+/**
+ * Set a new password (`tastyplates://reset-password`). The reset email's link carries a
+ * `refreshToken`, exchanged here for a session; an `error` (or no usable token) means the link
+ * has expired. Same rules as sign-up: at least {@link minimumPassword} characters, and matching.
+ */
+export default function ResetPasswordScreen(): JSX.Element {
   const router = useRouter()
-  const isAuthenticated = useAuthenticated()
+  const { isAuthenticated, loading: authLoading } = useAuth()
   const { changePassword, isLoading } = useChangePassword()
+  const params = useLocalSearchParams<{ refreshToken?: string; error?: string }>()
+  const refreshToken = firstSegmentParam(params.refreshToken)
+  const linkError = firstSegmentParam(params.error)
 
-  const {
-    control,
-    handleSubmit,
-    formState: { errors },
-  } = useForm<Form>({
-    resolver: zodResolver(schema),
-    defaultValues: { password: '', confirm: '' },
-  })
+  const [linkState, setLinkState] = useState<LinkState>('checking')
+  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const confirmRef = useRef<TextInput>(null)
+  const exchangedRef = useRef(false)
 
-  const onSubmit = handleSubmit(async ({ password }) => {
-    const result = await changePassword(password)
-    if (result.isError && result.error) {
-      toast.error(result.error.message ?? 'Could not update password')
+  useEffect(() => {
+    if (linkError) {
+      setLinkState('expired')
       return
     }
+    if (authLoading) return
+    if (refreshToken && !exchangedRef.current) {
+      exchangedRef.current = true
+      void nhost.auth
+        .refreshSession(refreshToken)
+        .then((res) => setLinkState(res.error ? 'expired' : 'ready'))
+        .catch(() => setLinkState('expired'))
+      return
+    }
+    if (!refreshToken) setLinkState(isAuthenticated ? 'ready' : 'expired')
+  }, [authLoading, isAuthenticated, linkError, refreshToken])
+
+  const lengthOk = password.length >= minimumPassword
+  const matchOk = password.length > 0 && password === confirm
+  const canSave = lengthOk && matchOk && !isLoading
+
+  const onSave = async () => {
+    if (!canSave) return
+    const result = await changePassword(password)
+    if (result.isError) {
+      toast.error(result.error?.message ?? 'Could not save your password. Try again.')
+      return
+    }
+    await clearGuestBrowseEnabled()
     toast.success('Password updated')
     router.replace(SCREEN_HOME)
-  })
+  }
+
+  if (linkState === 'checking') {
+    return (
+      <View className="flex-1 items-center justify-center" style={{ backgroundColor: SURFACE_CARD }}>
+        <Stack.Screen options={{ headerShown: false }} />
+        <ActivityIndicator color={BRAND_PRIMARY} />
+      </View>
+    )
+  }
+
+  if (linkState === 'expired') {
+    return (
+      <>
+        <Stack.Screen options={{ headerShown: false }} />
+        <AuthScreen
+          centered
+          badge={<AuthCircleBadge icon="clock" />}
+          title="This link has expired"
+          body="Reset links only work for a short time. Send yourself a new one."
+          footer={<Button onPress={() => router.replace(SCREEN_FORGOT_PASSWORD)}>Send a new link</Button>}
+        />
+      </>
+    )
+  }
 
   return (
     <>
       <Stack.Screen options={{ headerShown: false }} />
-      <AuthHeroLayout
+      <AuthScreen
         title="Set a new password"
-        subtitle={
-          isAuthenticated
-            ? 'Signed in from your reset link. Choose a new password below.'
-            : 'After you tap the link in your reset email, this app opens with an active session.'
+        footer={
+          <Button disabled={!canSave} loading={isLoading} onPress={() => void onSave()}>
+            Save and sign in
+          </Button>
         }
       >
-        {!isAuthenticated ? (
-          <Pressable onPress={() => router.replace(SCREEN_LOGIN)} className="self-start py-2">
-            <Text className="text-sm font-body-semibold" style={{ color: BRAND_PRIMARY }}>
-              Go to log in
-            </Text>
-          </Pressable>
-        ) : (
-          <>
-            <Text className="mb-1 text-sm text-gray-700 font-body-medium">New password</Text>
-            <Controller
-              control={control}
-              name="password"
-              render={({ field: { onChange, onBlur, value } }) => (
-                <PasswordInput
-                  autoComplete="new-password"
-                  onBlur={onBlur}
-                  onChangeText={onChange}
-                  placeholder="At least 8 characters"
-                  placeholderTextColor="#797979"
-                  value={value}
-                  className={inputClass}
-                />
-              )}
-            />
-            {errors.password ? (
-              <Text className="mb-4 text-sm text-red-600 font-body">{errors.password.message}</Text>
-            ) : (
-              <View className="mb-4" />
-            )}
-
-            <Text className="mb-1 text-sm text-gray-700 font-body-medium">Confirm password</Text>
-            <Controller
-              control={control}
-              name="confirm"
-              render={({ field: { onChange, onBlur, value } }) => (
-                <PasswordInput
-                  autoComplete="new-password"
-                  onBlur={onBlur}
-                  onChangeText={onChange}
-                  placeholder="Repeat new password"
-                  placeholderTextColor="#797979"
-                  value={value}
-                  className={inputClass}
-                />
-              )}
-            />
-            {errors.confirm ? (
-              <Text className="mb-6 text-sm text-red-600 font-body">{errors.confirm.message}</Text>
-            ) : (
-              <View className="mb-6" />
-            )}
-
-            <Pressable
-              accessibilityRole="button"
-              disabled={isLoading}
-              onPress={onSubmit}
-              className="items-center rounded-full py-4 active:opacity-90 disabled:opacity-50"
-              style={{ backgroundColor: BRAND_PRIMARY }}
-            >
-              {isLoading ? (
-                <ActivityIndicator color="#fff" />
-              ) : (
-                <Text className="text-base text-white font-body-semibold">Update password</Text>
-              )}
-            </Pressable>
-          </>
-        )}
-      </AuthHeroLayout>
+        <PasswordField
+          label="New password"
+          value={password}
+          onChangeText={setPassword}
+          placeholder={`At least ${minimumPassword} characters`}
+          autoComplete="new-password"
+          textContentType="newPassword"
+          returnKeyType="next"
+          onSubmitEditing={() => confirmRef.current?.focus()}
+        />
+        <PasswordField
+          ref={confirmRef}
+          label="Confirm password"
+          value={confirm}
+          onChangeText={setConfirm}
+          placeholder="Type it again"
+          autoComplete="new-password"
+          textContentType="newPassword"
+          returnKeyType="done"
+          onSubmitEditing={() => void onSave()}
+        />
+        <View style={{ gap: 8 }} accessibilityLiveRegion="polite">
+          <PasswordCheck ok={lengthOk} label={`At least ${minimumPassword} characters`} />
+          <PasswordCheck ok={matchOk} label="Passwords match" />
+        </View>
+      </AuthScreen>
     </>
   )
 }

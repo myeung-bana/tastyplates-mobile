@@ -1,7 +1,7 @@
 import { Pressable, Text, View } from 'react-native'
 
 import { LegalConsentText } from '@/components/legal/LegalConsentText'
-import { AppIcon } from '@/components/ui/AppIcon'
+import { GoogleGLogo } from '@/components/brand/GoogleGLogo'
 import { Button } from '@/components/ui/Button'
 import { TEXT_HEADING, TEXT_MUTED } from '@/constants/brand'
 import { FONT } from '@/constants/typography'
@@ -29,22 +29,16 @@ export function AuthMethodChooser({
   onNotNow,
 }: AuthMethodChooserProps): JSX.Element {
   const google = (
+    // Always the outlined button: Google's coloured "G" must sit on a light background.
     <Button
-      variant={variant === 'wall' ? 'primary' : 'secondary'}
+      variant="secondary"
       onPress={onContinueWithGoogle}
       loading={googleBusy}
       accessibilityLabel="Continue with Google"
     >
       <View className="flex-row items-center" style={{ gap: 10 }}>
-        <AppIcon name="logo-google" size={20} color={variant === 'wall' ? '#FFFFFF' : '#4285F4'} />
-        <Text
-          style={{
-            fontFamily: FONT.heading,
-            fontSize: 17,
-            letterSpacing: 0.6,
-            color: variant === 'wall' ? '#FFFFFF' : TEXT_HEADING,
-          }}
-        >
+        <GoogleGLogo size={20} />
+        <Text style={{ fontFamily: FONT.heading, fontSize: 17, letterSpacing: 0.6, color: TEXT_HEADING }}>
           Continue with Google
         </Text>
       </View>

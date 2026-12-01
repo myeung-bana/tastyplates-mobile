@@ -17,9 +17,17 @@ function capitalizeWords(s: string): string {
   return s.replace(/\b\w/g, (c) => c.toUpperCase())
 }
 
+/** Review title in the Home grid: one line, DM Sans 400 13px / 1.35. */
+const homeTitleStyle = { fontFamily: FONT.body, fontSize: 13, lineHeight: 17.5, color: TEXT_HEADING, marginBottom: 4 } as const
+
 export interface HomeReviewCardProps {
-  /** Card width — 2-col grid: `(screen - padding*2 - gap) / 2` (`auth-review.md` §2). */
-  width: number
+  /** Fixed card width. Omit with `fillColumn` to take the column's width from layout. */
+  width?: number
+  /**
+   * Home "Trending reviews" grid: fill a flex column (min width 0, never overflows) and show the
+   * review title on one line — DM Sans 400 13/17.5, ellipsized.
+   */
+  fillColumn?: boolean
   review: TrendingReviewRow
   onPressCard?: () => void
   onPressAuthor?: () => void
@@ -42,6 +50,7 @@ export function HomeReviewCard({
   readOnly = false,
   timeLabel,
   showTags = false,
+  fillColumn = false,
 }: HomeReviewCardProps) {
   const avatarUrl = resolveReviewAuthorAvatarUrl(review.AuthorProfile)
   const cover = firstReviewImageUri(review.images, DEFAULT_COVER)
@@ -49,8 +58,10 @@ export function HomeReviewCard({
   // Excerpt keeps the author's own casing (design H1).
   const bodyRaw = stripHtml(review.content ?? '').trim()
   const tags = reviewHashtagLabels(review.hashtags, 3)
-  const name = resolveReviewAuthorLabel(review.AuthorProfile)
-  const restaurantName = review.restaurant?.title?.trim() ?? ''
+  const label = resolveReviewAuthorLabel(review.AuthorProfile)
+  // Home grid: handle without "@", and no restaurant line — title, then the excerpt.
+  const name = fillColumn ? label.replace(/^@/, '') : label
+  const restaurantName = fillColumn ? '' : (review.restaurant?.title?.trim() ?? '')
   const { openContentActions, canModerate } = useModeration()
   const openActions = canModerate(review.author_id)
     ? () =>
@@ -65,7 +76,7 @@ export function HomeReviewCard({
   const imageBlock = (
     <View
       className="overflow-hidden"
-      style={{ aspectRatio: 0.71, width, borderRadius: 16, backgroundColor: SURFACE_FOG, marginBottom: 6 }}
+      style={{ aspectRatio: 0.71, width: width ?? '100%', borderRadius: 16, backgroundColor: SURFACE_FOG, marginBottom: 6 }}
     >
       <Image
         accessibilityIgnoresInvertColors
@@ -101,7 +112,7 @@ export function HomeReviewCard({
   )
 
   return (
-    <View style={{ width }} className="mb-1">
+    <View style={fillColumn ? { flex: 1, flexShrink: 1, minWidth: 0 } : { width }} className="mb-1">
       {readOnly ? (
         imageBlock
       ) : (
@@ -128,14 +139,28 @@ export function HomeReviewCard({
 
         {/* Restaurant name, then the review excerpt (design H1). Older payloads fall back to the title. */}
         {restaurantName || title ? (
-          <Text style={{ fontFamily: FONT.headingMedium, fontSize: 13, lineHeight: 16, color: TEXT_HEADING, marginBottom: 4 }} numberOfLines={1}>
+          <Text
+            style={
+              fillColumn && !restaurantName
+                ? homeTitleStyle
+                : { fontFamily: FONT.headingMedium, fontSize: 13, lineHeight: 16, color: TEXT_HEADING, marginBottom: 4 }
+            }
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
             {restaurantName || title}
           </Text>
         ) : null}
 
-        <Text style={{ fontFamily: FONT.body, fontSize: 12, lineHeight: 17, color: TEXT_MUTED }} numberOfLines={2}>
-          {(restaurantName && title ? title : bodyRaw) || ' '}
-        </Text>
+        {fillColumn && restaurantName && title ? (
+          <Text style={homeTitleStyle} numberOfLines={1} ellipsizeMode="tail">
+            {title}
+          </Text>
+        ) : (
+          <Text style={{ fontFamily: FONT.body, fontSize: 12, lineHeight: 17, color: TEXT_MUTED }} numberOfLines={2}>
+            {(restaurantName && title ? title : bodyRaw) || ' '}
+          </Text>
+        )}
 
         {showTags && tags.length > 0 ? (
           <View className="mt-1.5 flex-row flex-wrap gap-1">

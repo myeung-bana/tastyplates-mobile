@@ -38,7 +38,7 @@ export function ProfileConnectionsTabBar({ activeTab, onTabChange, counts }: Pro
             className="items-center justify-center"
             style={{ flex: 1, height: 46 }}
           >
-            <Text style={{ fontFamily: FONT.heading, fontSize: 14, letterSpacing: 0.5, color: on ? TEXT_HEADING : TEXT_TERTIARY }}>
+            <Text style={{ fontFamily: FONT.bodyMedium, fontSize: 14, color: on ? TEXT_HEADING : TEXT_TERTIARY }}>
               {tab.label}
               {count != null ? ` ${count}` : ''}
             </Text>

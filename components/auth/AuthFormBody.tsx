@@ -15,7 +15,7 @@ import { AuthMethodChooser } from '@/components/auth/AuthMethodChooser'
 import { AuthOverlayLayout } from '@/components/auth/AuthOverlayLayout'
 import { LoginForm } from '@/components/auth/LoginForm'
 import { RegisterEmailForm } from '@/components/auth/RegisterEmailForm'
-import { SCREEN_HOME } from '@/constants/screens'
+import { SCREEN_FORGOT_PASSWORD, SCREEN_HOME } from '@/constants/screens'
 import { useAuth } from '@/hooks/useAuth'
 import { useGoogleSignIn } from '@/hooks/useGoogleSignIn'
 import { useSession } from '@/hooks/useSession'
@@ -40,7 +40,7 @@ export type AuthFormBodyProps = {
 
 function authCopy(view: AuthScreenMode): { title: string; subtitle: string } {
   if (view === 'signin') {
-    return { title: 'Sign in', subtitle: 'Welcome back. Use your Tastyplates email and password.' }
+    return { title: 'Welcome back', subtitle: '' }
   }
   if (view === 'signup') {
     return { title: 'Sign up with email', subtitle: '' }
@@ -150,11 +150,14 @@ export function AuthFormBody({
       {view === 'signin' ? (
         <LoginForm
           resume={resume}
-          showIntro={false}
           embedded
-          showGoogle={false}
           onSignInSuccess={onAuthSuccess}
           onSwitchToSignUp={goSignUp}
+          onForgotPassword={(email) => {
+            // Leave the overlay first — a pushed route would open underneath the modal.
+            onBeforeNavigate?.()
+            router.push({ pathname: SCREEN_FORGOT_PASSWORD, params: { email, ...(resume ? { resume } : {}) } })
+          }}
         />
       ) : null}
 

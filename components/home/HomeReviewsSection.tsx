@@ -84,22 +84,22 @@ export function HomeReviewsSection({ refreshNonce = 0 }: HomeReviewsSectionProps
             const left = reviews[row * 2]
             const right = reviews[row * 2 + 1]
             return (
-              <View key={left.id} className="mb-3 w-full flex-row justify-between">
+              <View key={left.id} className="mb-3 w-full flex-row" style={{ gap: GRID_GAP }}>
                 <HomeReviewCard
-                  width={columnWidth}
+                  fillColumn
                   review={left}
                   onPressCard={() => onOpenReview(left.id)}
                   onPressAuthor={() => onOpenAuthor(left)}
                 />
                 {right ? (
                   <HomeReviewCard
-                    width={columnWidth}
+                    fillColumn
                     review={right}
                     onPressCard={() => onOpenReview(right.id)}
                     onPressAuthor={() => onOpenAuthor(right)}
                   />
                 ) : (
-                  <View style={{ width: columnWidth }} />
+                  <View style={{ flex: 1, minWidth: 0 }} />
                 )}
               </View>
             )

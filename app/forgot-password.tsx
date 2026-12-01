@@ -1,125 +1,154 @@
-import { useState } from 'react'
-import {
-  ActivityIndicator,
-  Pressable,
-  Text,
-  TextInput,
-  View,
-} from 'react-native'
-import { Stack, Link } from 'expo-router'
-import { zodResolver } from '@hookform/resolvers/zod'
-import { Controller, useForm } from 'react-hook-form'
-import { z } from 'zod'
+import { useCallback, useEffect, useState } from 'react'
+import { Linking, Platform, Pressable, Text } from 'react-native'
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 
-import { AuthHeroLayout } from '@/components/auth/AuthHeroLayout'
-import { BRAND_PRIMARY, mergeTextInputBodyTypography } from '@/constants/brand'
-import { SCREEN_LOGIN } from '@/constants/screens'
+import { AuthCircleBadge, AuthScreen } from '@/components/auth/AuthScreen'
+import { Button } from '@/components/ui/Button'
+import { TextField } from '@/components/ui/TextField'
+import { BRAND_PRIMARY_DARK, TEXT_HEADING, TEXT_MUTED, TEXT_TERTIARY } from '@/constants/brand'
+import { FONT } from '@/constants/typography'
+import { useAuthSheet } from '@/contexts/AuthSheetContext'
+import { coerceResumeHref } from '@/lib/authRoutes'
 import { resetPasswordEmailDirect } from '@/lib/nhostAuthDirect'
-import { toast } from '@/utils/toast'
+import { firstSegmentParam } from '@/lib/routeParams'
 
-const schema = z.object({
-  email: z.string().trim().email('Enter a valid email'),
-})
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const RESEND_AFTER_S = 60
 
-type Form = z.infer<typeof schema>
+/**
+ * Forgot password → Reset link sent. Sends an Nhost reset email that deep-links to
+ * `tastyplates://reset-password`. The same confirmation shows whether or not the account exists.
+ */
+export default function ForgotPasswordScreen(): JSX.Element {
+  const router = useRouter()
+  const { openAuthSheet } = useAuthSheet()
+  const params = useLocalSearchParams<{ email?: string; resume?: string }>()
+  const resume = firstSegmentParam(params.resume) || undefined
 
-const inputClass =
-  'mb-1 rounded-[10px] border border-[#797979] bg-white px-4 py-3 text-base text-gray-900'
-
-export default function ForgotPasswordScreen() {
-  const [sent, setSent] = useState(false)
+  const [email, setEmail] = useState(firstSegmentParam(params.email))
+  const [emailError, setEmailError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [sentTo, setSentTo] = useState<string | null>(null)
+  const [resendIn, setResendIn] = useState(0)
 
-  const {
-    control,
-    handleSubmit,
-    formState: { errors },
-  } = useForm<Form>({
-    resolver: zodResolver(schema),
-    defaultValues: { email: '' },
-  })
+  useEffect(() => {
+    if (resendIn <= 0) return
+    const t = setTimeout(() => setResendIn((s) => s - 1), 1000)
+    return () => clearTimeout(t)
+  }, [resendIn])
 
-  const onSubmit = handleSubmit(async ({ email }) => {
-    setBusy(true)
-    try {
-      const result = await resetPasswordEmailDirect(email)
-      if (result.isError && result.error) {
-        toast.error(result.error.message ?? 'Could not send reset email')
-        return
+  const backToSignIn = useCallback(() => {
+    if (router.canGoBack()) router.back()
+    openAuthSheet({ mode: 'signin', resume: resume ? coerceResumeHref(resume) : undefined })
+  }, [openAuthSheet, resume, router])
+
+  const send = useCallback(
+    async (address: string) => {
+      setBusy(true)
+      try {
+        // Errors (e.g. no such account) are not shown — the confirmation is the same either way.
+        await resetPasswordEmailDirect(address, '/reset-password')
+      } finally {
+        setBusy(false)
+        setSentTo(address)
+        setResendIn(RESEND_AFTER_S)
       }
-      setSent(true)
-      toast.success('Check your email for a reset link')
-    } finally {
-      setBusy(false)
+    },
+    [],
+  )
+
+  const onSubmit = () => {
+    const address = email.trim()
+    if (!EMAIL_RE.test(address)) {
+      setEmailError('Enter a valid email')
+      return
     }
-  })
+    void send(address)
+  }
+
+  const openMailApp = () => {
+    const url = Platform.OS === 'ios' ? 'message:' : 'mailto:'
+    void Linking.openURL(url).catch(() => undefined)
+  }
+
+  if (sentTo) {
+    return (
+      <>
+        <Stack.Screen options={{ headerShown: false }} />
+        <AuthScreen
+          onBack={() => setSentTo(null)}
+          centered
+          footer={
+            <>
+              <Button onPress={openMailApp}>Open mail app</Button>
+              <Button variant="secondary" onPress={backToSignIn}>
+                Back to sign in
+              </Button>
+            </>
+          }
+        >
+          <AuthCircleBadge icon="mail" />
+          <Text accessibilityRole="header" style={{ textAlign: 'center', fontFamily: FONT.heading, fontSize: 28, lineHeight: 34, color: TEXT_HEADING }}>
+            Check your email
+          </Text>
+          <Text style={{ textAlign: 'center', fontFamily: FONT.body, fontSize: 15, lineHeight: 22.5, color: TEXT_MUTED }}>
+            If there&apos;s an account for <Text style={{ fontFamily: FONT.bodyBold, color: TEXT_HEADING }}>{sentTo}</Text>, we&apos;ve sent a
+            link to reset your password.
+          </Text>
+          <Pressable accessibilityRole="link" hitSlop={6} onPress={() => setSentTo(null)}>
+            <Text style={{ fontFamily: FONT.body, fontSize: 14, color: TEXT_MUTED }}>
+              Wrong email? <Text style={{ fontFamily: FONT.bodySemibold, color: BRAND_PRIMARY_DARK }}>Change it</Text>
+            </Text>
+          </Pressable>
+          {resendIn > 0 ? (
+            <Text accessibilityLiveRegion="polite" style={{ fontFamily: FONT.body, fontSize: 13, color: TEXT_TERTIARY }}>
+              Resend in 0:{String(resendIn).padStart(2, '0')}
+            </Text>
+          ) : (
+            <Pressable accessibilityRole="button" hitSlop={6} disabled={busy} onPress={() => void send(sentTo)}>
+              <Text style={{ fontFamily: FONT.bodySemibold, fontSize: 14, color: BRAND_PRIMARY_DARK }}>Resend link</Text>
+            </Pressable>
+          )}
+        </AuthScreen>
+      </>
+    )
+  }
 
   return (
     <>
       <Stack.Screen options={{ headerShown: false }} />
-      <AuthHeroLayout
-        title="Forgot password?"
-        subtitle={
-          sent
-            ? undefined
-            : 'Enter your account email. We will send you a link to choose a new password.'
+      <AuthScreen
+        onBack={backToSignIn}
+        title="Reset your password"
+        body="Enter the email you signed up with and we'll send you a link to set a new one."
+        footer={
+          <>
+            <Button loading={busy} onPress={onSubmit}>
+              Send reset link
+            </Button>
+            <Button variant="secondary" disabled={busy} onPress={backToSignIn}>
+              Back to sign in
+            </Button>
+          </>
         }
       >
-        {sent ? (
-          <Text className="text-base leading-6 text-gray-700 font-body">
-            If an account exists for that address, we sent a message with a link to reset your
-            password. Open it on this device, then set a new password on the next screen.
-          </Text>
-        ) : (
-          <>
-            <Text className="mb-1 text-sm text-gray-700 font-body-medium">Email</Text>
-            <Controller
-              control={control}
-              name="email"
-              render={({ field: { onChange, onBlur, value } }) => (
-                <TextInput
-                  autoCapitalize="none"
-                  autoComplete="email"
-                  keyboardType="email-address"
-                  onBlur={onBlur}
-                  onChangeText={onChange}
-                  placeholder="Email Address"
-                  placeholderTextColor="#797979"
-                  value={value}
-                  style={mergeTextInputBodyTypography()}
-                  className={inputClass}
-                />
-              )}
-            />
-            {errors.email ? (
-              <Text className="mb-6 text-sm text-red-600 font-body">{errors.email.message}</Text>
-            ) : (
-              <View className="mb-6" />
-            )}
-            <Pressable
-              accessibilityRole="button"
-              disabled={busy}
-              onPress={onSubmit}
-              className="mb-8 items-center rounded-full py-4 active:opacity-90 disabled:opacity-50"
-              style={{ backgroundColor: BRAND_PRIMARY }}
-            >
-              {busy ? (
-                <ActivityIndicator color="#fff" />
-              ) : (
-                <Text className="text-base text-white font-body-semibold">Send reset link</Text>
-              )}
-            </Pressable>
-          </>
-        )}
-
-        <Link href={SCREEN_LOGIN} asChild>
-          <Pressable className="self-center py-2">
-            <Text className="text-sm font-body-semibold" style={{ color: BRAND_PRIMARY }}>
-              Back to log in
-            </Text>
-          </Pressable>
-        </Link>
-      </AuthHeroLayout>
+        <TextField
+          label="Email"
+          value={email}
+          onChangeText={(t) => {
+            setEmail(t)
+            setEmailError(null)
+          }}
+          autoCapitalize="none"
+          autoComplete="email"
+          autoCorrect={false}
+          keyboardType="email-address"
+          textContentType="emailAddress"
+          returnKeyType="send"
+          onSubmitEditing={onSubmit}
+          error={emailError}
+        />
+      </AuthScreen>
     </>
   )
 }

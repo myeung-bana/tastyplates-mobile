@@ -16,6 +16,7 @@ import { TpMark } from '@/components/brand/TpMark'
 import { AppIcon } from '@/components/ui/AppIcon'
 import { SheetPanel } from '@/components/ui/ModalSheet'
 import { BORDER_SUBTLE, SURFACE_CARD, TEXT_HEADING, TEXT_MUTED } from '@/constants/brand'
+import { bottomSafePadding } from '@/constants/safeArea'
 import { SHEET_CLOSE_TIMING } from '@/constants/sheet'
 import { FONT } from '@/constants/typography'
 import { useAuthSheetClosing } from '@/contexts/AuthSheetClosingContext'
@@ -57,7 +58,7 @@ export function AuthOverlayLayout({
     return (
       <GestureHandlerRootView style={{ flex: 1 }}>
         <StatusBar style="light" />
-        <SheetPanel open={!closing} onRequestClose={onClose} accessibilityLabel={title} contentStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 24, gap: 16 }}>
+        <SheetPanel open={!closing} onRequestClose={onClose} accessibilityLabel={title} contentStyle={{ paddingBottom: bottomSafePadding(insets.bottom), gap: 16 }}>
           <View style={{ marginTop: 4 }}>
             <TpMark size={32} />
           </View>
@@ -78,7 +79,8 @@ export function AuthOverlayLayout({
   return (
     <Animated.View entering={SlideInRight.duration(260)} style={[{ flex: 1, backgroundColor: SURFACE_CARD }, pageExitStyle]}>
       <StatusBar style="dark" />
-      <View className="flex-row items-center justify-between" style={{ paddingTop: insets.top + 8, paddingHorizontal: 20 }}>
+      {/* Back returns wherever sign-in was opened from (chooser, or closes the layer). */}
+      <View className="flex-row items-center" style={{ paddingTop: insets.top + 8, paddingHorizontal: 20 }}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Back"
@@ -89,9 +91,6 @@ export function AuthOverlayLayout({
         >
           <AppIcon name="chevron-left" size={20} color={TEXT_HEADING} />
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close" hitSlop={10} onPress={onClose} className="p-2 active:opacity-70">
-          <AppIcon name="x" size={22} color={TEXT_HEADING} />
-        </Pressable>
       </View>
 
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
@@ -101,7 +100,7 @@ export function AuthOverlayLayout({
             flexGrow: 1,
             paddingHorizontal: 24,
             paddingTop: 18,
-            paddingBottom: Math.max(insets.bottom, 24) + 16,
+            paddingBottom: bottomSafePadding(insets.bottom),
           }}
           showsVerticalScrollIndicator={false}
         >
@@ -117,7 +116,7 @@ export function AuthOverlayLayout({
               {subtitle}
             </Text>
           ) : null}
-          <View style={{ marginTop: 22 }}>{children}</View>
+          <View style={{ flex: 1, marginTop: 22 }}>{children}</View>
         </ScrollView>
       </KeyboardAvoidingView>
     </Animated.View>

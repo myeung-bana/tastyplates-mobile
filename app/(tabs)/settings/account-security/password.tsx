@@ -3,6 +3,8 @@ import { ActivityIndicator, ScrollView, Text, View } from 'react-native'
 import { Redirect, useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
+import { AuthCircleBadge } from '@/components/auth/AuthScreen'
+import { GoogleGLogo } from '@/components/brand/GoogleGLogo'
 import { ReviewDetailTopNav } from '@/components/review/ReviewDetailTopNav'
 import { SettingsFormFooter } from '@/components/settings/SettingsFormFooter'
 import { AppIcon } from '@/components/ui/AppIcon'
@@ -10,12 +12,14 @@ import { Button } from '@/components/ui/Button'
 import {
   BORDER_SUBTLE,
   BRAND_PRIMARY,
+  SURFACE_CARD,
   TEXT_BODY,
   TEXT_HEADING,
   TEXT_MUTED,
 } from '@/constants/brand'
 import { SCREEN_LOGIN, SCREEN_SETTINGS } from '@/constants/screens'
 import { getFloatingTabBarOccupiedHeight } from '@/constants/tabBar'
+import { FONT } from '@/constants/typography'
 import { useAuth } from '@/hooks/useAuth'
 import { resetPasswordEmailDirect } from '@/lib/nhostAuthDirect'
 import { fetchRestaurantUserById } from '@/services/restaurantUserService'
@@ -108,37 +112,25 @@ export default function PasswordSettingsScreen(): JSX.Element {
 
   if (isGoogleAuth) {
     return (
-      <View className="flex-1 bg-white">
-        <ReviewDetailTopNav title="Password Settings" />
-        <ScrollView
-          contentContainerStyle={{
-            flexGrow: 1,
-            paddingHorizontal: 32,
-            paddingTop: 48,
-            paddingBottom: getFloatingTabBarOccupiedHeight(insets) + 24,
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <View
-            className="mb-4 h-16 w-16 items-center justify-center rounded-full"
-            style={{ backgroundColor: '#f3f4f6' }}
-          >
-            <AppIcon name="lock" size={32} color={TEXT_MUTED} />
-          </View>
+      <View className="flex-1" style={{ backgroundColor: SURFACE_CARD }}>
+        <ReviewDetailTopNav title="Password" />
+        <View style={{ flex: 1, paddingHorizontal: 24, alignItems: 'center', justifyContent: 'center', gap: 16 }}>
+          <AuthCircleBadge>
+            <GoogleGLogo size={30} />
+          </AuthCircleBadge>
           <Text
-            className="mb-2 text-center text-xl font-heading"
-            style={{ color: TEXT_HEADING }}
+            accessibilityRole="header"
+            style={{ textAlign: 'center', fontFamily: FONT.heading, fontSize: 28, lineHeight: 34, color: TEXT_HEADING }}
           >
             Password Not Available
           </Text>
-          <Text className="mb-8 text-center text-base font-body" style={{ color: TEXT_BODY }}>
-            You signed in with Google. Password management is handled by your Google account.
+          <Text style={{ textAlign: 'center', fontFamily: FONT.body, fontSize: 15, lineHeight: 22.5, color: TEXT_MUTED }}>
+            You signed in with Google, so your password is managed by your Google account.
           </Text>
-          <Button className="w-full" onPress={() => router.back()}>
-            Go Back
-          </Button>
-        </ScrollView>
+        </View>
+        <View style={{ paddingHorizontal: 24, paddingTop: 24, paddingBottom: getFloatingTabBarOccupiedHeight(insets) + 16 }}>
+          <Button onPress={() => router.back()}>Go Back</Button>
+        </View>
       </View>
     )
   }

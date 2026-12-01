@@ -1,8 +1,9 @@
-import { forwardRef, type ReactNode } from 'react'
+import { forwardRef, useState, type ReactNode } from 'react'
 import { Text, TextInput, View, type TextInputProps } from 'react-native'
 
 import {
   BORDER_SUBTLE,
+  BRAND_PRIMARY,
   DANGER,
   SURFACE_CARD,
   TEXT_HEADING,
@@ -26,12 +27,13 @@ type Props = TextInputProps & {
   height?: number
 }
 
-/** Brand v1.0 input: 52px, radius 12, 1.5px border, DM Sans 16. */
+/** Brand v1.0 input: 52px, radius 12, 1.5px border (orange while focused), DM Sans 16. */
 export const TextField = forwardRef<TextInput, Props>(function TextField(
-  { label, error, hint, prefix, suffix, borderColor, height = 52, style, multiline, ...rest },
+  { label, error, hint, prefix, suffix, borderColor, height = 52, style, multiline, onFocus, onBlur, ...rest },
   ref,
 ) {
-  const border = error ? DANGER : (borderColor ?? BORDER_SUBTLE)
+  const [focused, setFocused] = useState(false)
+  const border = error ? DANGER : (borderColor ?? (focused ? BRAND_PRIMARY : BORDER_SUBTLE))
   return (
     <View>
       {label ? (
@@ -69,6 +71,14 @@ export const TextField = forwardRef<TextInput, Props>(function TextField(
             }),
             style,
           ]}
+          onFocus={(e) => {
+            setFocused(true)
+            onFocus?.(e)
+          }}
+          onBlur={(e) => {
+            setFocused(false)
+            onBlur?.(e)
+          }}
           {...rest}
         />
         {suffix}

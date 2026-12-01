@@ -27,6 +27,7 @@ import {
 } from '@/constants/brand'
 import { SCREEN_HOME, SCREEN_LOGIN } from '@/constants/screens'
 import { FONT } from '@/constants/typography'
+import { bottomSafePadding } from '@/constants/safeArea'
 import { useAuthSheet } from '@/contexts/AuthSheetContext'
 import { useAuth } from '@/hooks/useAuth'
 import { useSession } from '@/hooks/useSession'
@@ -258,7 +259,7 @@ export default function UserVerificationScreen() {
           {refreshing ? <ActivityIndicator color={BRAND_PRIMARY} /> : null}
         </View>
 
-        <View className="px-6" style={{ gap: 10, paddingBottom: Math.max(insets.bottom, 16) + 24 }}>
+        <View className="px-6" style={{ gap: 10, paddingBottom: bottomSafePadding(insets.bottom) }}>
           <Button onPress={() => void openMailApp()}>Open mail app</Button>
           {cooldown > 0 ? (
             <Button variant="secondary" disabled accessibilityLabel={`Sent. Resend available in ${cooldown} seconds`}>

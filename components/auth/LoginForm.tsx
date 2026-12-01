@@ -1,35 +1,24 @@
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native'
-import { AppIcon } from '@/components/ui/AppIcon'
+import { useRef, useState } from 'react'
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View, type TextInput } from 'react-native'
+import { Link } from 'expo-router'
+import type { User } from '@nhost/nhost-js'
+import { useSignInEmailPassword } from '@nhost/react'
+
+import { GoogleGLogo } from '@/components/brand/GoogleGLogo'
+import { LegalConsentText } from '@/components/legal/LegalConsentText'
 import { Button } from '@/components/ui/Button'
 import { PasswordField } from '@/components/ui/PasswordField'
 import { TextField } from '@/components/ui/TextField'
-import { Link } from 'expo-router'
-import { zodResolver } from '@hookform/resolvers/zod'
-import { Controller, useForm } from 'react-hook-form'
-import type { User } from '@nhost/nhost-js'
-import { useSignInEmailPassword } from '@nhost/react'
-import { z } from 'zod'
-
-import {
-  BORDER_SUBTLE,
-  BRAND_PRIMARY,
-  BRAND_PRIMARY_DARK,
-  TEXT_HEADING,
-  TEXT_MUTED,
-  TEXT_TERTIARY,
-} from '@/constants/brand'
+import { BORDER_SUBTLE, BRAND_PRIMARY_DARK, TEXT_HEADING, TEXT_MUTED } from '@/constants/brand'
 import { SCREEN_FORGOT_PASSWORD } from '@/constants/screens'
 import { FONT } from '@/constants/typography'
 import { useGoogleSignIn } from '@/hooks/useGoogleSignIn'
 import { loginScreenHref } from '@/lib/authRoutes'
-import { toast } from '@/utils/toast'
+import { isGoogleOnlyAccount } from '@/services/signInMethodService'
 
-const loginSchema = z.object({
-  email: z.string().trim().email('Enter a valid email'),
-  password: z.string().min(1, 'Password is required'),
-})
-
-export type LoginFormValues = z.infer<typeof loginSchema>
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const WRONG_CREDENTIALS = 'Email or password is incorrect'
+const GOOGLE_ONLY = 'This email uses Google sign-in'
 
 export type SignInSuccessPayload = {
   needsEmailVerification: boolean
@@ -40,179 +29,180 @@ export type SignInSuccessPayload = {
 export type LoginFormProps = {
   /** Optional resume path echoed into “Sign up” link query. */
   resume?: string
-  /** When false, omit the subtitle under the headings (parent shows context). */
-  showIntro?: boolean
-  /** When true, render fields only (parent provides scroll + keyboard avoidance). */
+  /** When true, render inside the auth overlay page (it provides scroll + keyboard avoidance). */
   embedded?: boolean
-  /** When false, hide Google button (chooser screen provides Google). Default true. */
-  showGoogle?: boolean
-  /** Called after a successful `signInEmailPassword`. */
+  /** Called after a successful sign-in, or with `needsEmailVerification` for an unverified account. */
   onSignInSuccess: (payload: SignInSuccessPayload) => void | Promise<void>
   /** When embedded, switch to sign-up without router (optional). */
   onSwitchToSignUp?: () => void
+  /** Embedded: leave the overlay and open Forgot password with this email filled in. */
+  onForgotPassword?: (email: string) => void
 }
 
-export function LoginForm({
-  resume,
-  showIntro = true,
-  embedded = false,
-  showGoogle = true,
-  onSignInSuccess,
-  onSwitchToSignUp,
-}: LoginFormProps) {
+/** Nhost reports an unverified address as `unverified-user` (sometimes only via the message). */
+function isUnverified(error: { error?: string; message?: string } | null | undefined): boolean {
+  return error?.error === 'unverified-user' || /verif/i.test(error?.message ?? '')
+}
+
+/**
+ * Sign in with email (design "Welcome back"): Email, Password with eye, Forgot password?, then
+ * Sign in · or · Continue with Google · terms · New to Tastyplates? Create account.
+ * Errors never say which field was wrong; a Google-only account is told to use Google.
+ */
+export function LoginForm({ resume, embedded = false, onSignInSuccess, onSwitchToSignUp, onForgotPassword }: LoginFormProps) {
   const { signInEmailPassword, isLoading } = useSignInEmailPassword()
   const { continueWithGoogle, googleBusy } = useGoogleSignIn({
-    onSuccess: (payload) =>
-      onSignInSuccess({
-        ...payload,
-        email: payload.user?.email ?? undefined,
-      }),
+    onSuccess: (payload) => onSignInSuccess({ ...payload, email: payload.user?.email ?? undefined }),
   })
 
-  const {
-    control,
-    handleSubmit,
-    formState: { errors },
-  } = useForm<LoginFormValues>({
-    resolver: zodResolver(loginSchema),
-    defaultValues: { email: '', password: '' },
-  })
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [emailError, setEmailError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [checking, setChecking] = useState(false)
+  const passwordRef = useRef<TextInput>(null)
 
-  const onSubmit = handleSubmit(async ({ email, password }) => {
-    const result = await signInEmailPassword(email, password)
-    if (result.isError && result.error) {
-      toast.error(result.error.message ?? 'Could not sign in')
+  const busy = isLoading || checking
+
+  const onSubmit = async () => {
+    const trimmed = email.trim()
+    setError(null)
+    if (!EMAIL_RE.test(trimmed)) {
+      setEmailError('Enter a valid email')
       return
     }
-    await onSignInSuccess({
-      needsEmailVerification: result.needsEmailVerification,
-      user: result.user,
-      email,
-    })
-  })
+    if (!password) {
+      setError(WRONG_CREDENTIALS)
+      return
+    }
 
-  const busy = isLoading
+    const result = await signInEmailPassword(trimmed, password)
+    if (result.needsEmailVerification || (result.isError && isUnverified(result.error))) {
+      // Verify-email screen with resend.
+      await onSignInSuccess({ needsEmailVerification: true, user: null, email: trimmed })
+      return
+    }
+    if (result.isError) {
+      setChecking(true)
+      const googleOnly = await isGoogleOnlyAccount(trimmed)
+      setChecking(false)
+      setError(googleOnly ? GOOGLE_ONLY : WRONG_CREDENTIALS)
+      return
+    }
+    await onSignInSuccess({ needsEmailVerification: false, user: result.user, email: trimmed })
+  }
 
-  const signUpFooter =
-    embedded && onSwitchToSignUp ? (
-      <View className="flex-row flex-wrap justify-center" style={{ gap: 4, paddingBottom: 12 }}>
-        <Text style={{ fontFamily: FONT.body, fontSize: 14, color: TEXT_MUTED }}>New to Tastyplates?</Text>
-        <Pressable onPress={onSwitchToSignUp} hitSlop={6}>
-          <Text style={{ fontFamily: FONT.bodySemibold, fontSize: 14, color: BRAND_PRIMARY }}>Create account</Text>
-        </Pressable>
-      </View>
-    ) : !embedded ? (
-      <View className="flex-row flex-wrap justify-center" style={{ gap: 4, paddingBottom: 12 }}>
-        <Text style={{ fontFamily: FONT.body, fontSize: 14, color: TEXT_MUTED }}>New to Tastyplates?</Text>
-        <Link href={loginScreenHref({ mode: 'signup', resume })} asChild>
-          <Pressable hitSlop={6}>
-            <Text style={{ fontFamily: FONT.bodySemibold, fontSize: 14, color: BRAND_PRIMARY }}>Create account</Text>
-          </Pressable>
-        </Link>
-      </View>
-    ) : null
+  const forgotLink = onForgotPassword ? (
+    <Pressable accessibilityRole="link" onPress={() => onForgotPassword(email.trim())} hitSlop={6} className="self-end">
+      <Text style={{ fontFamily: FONT.bodySemibold, fontSize: 14, color: BRAND_PRIMARY_DARK }}>Forgot password?</Text>
+    </Pressable>
+  ) : (
+    <Link href={{ pathname: SCREEN_FORGOT_PASSWORD, params: { email: email.trim() } }} asChild>
+      <Pressable accessibilityRole="link" hitSlop={6} className="self-end">
+        <Text style={{ fontFamily: FONT.bodySemibold, fontSize: 14, color: BRAND_PRIMARY_DARK }}>Forgot password?</Text>
+      </Pressable>
+    </Link>
+  )
+
+  const createAccount = (
+    <Text style={{ fontFamily: FONT.bodySemibold, fontSize: 14, color: BRAND_PRIMARY_DARK }}>Create account</Text>
+  )
 
   const fields = (
     <View style={{ gap: 16 }}>
-      {showIntro ? (
-        <Text style={{ fontFamily: FONT.body, fontSize: 15, lineHeight: 22, color: TEXT_MUTED }}>
-          Sign in with your Tastyplates email and password.
-        </Text>
-      ) : null}
-
-      <Controller
-        control={control}
-        name="email"
-        render={({ field: { onChange, onBlur, value } }) => (
-          <TextField
-            label="Email"
-            autoCapitalize="none"
-            autoComplete="email"
-            autoCorrect={false}
-            keyboardType="email-address"
-            textContentType="emailAddress"
-            onBlur={onBlur}
-            onChangeText={onChange}
-            value={value}
-            error={errors.email?.message}
-          />
-        )}
+      <TextField
+        label="Email"
+        placeholder="you@example.com"
+        value={email}
+        onChangeText={(t) => {
+          setEmail(t)
+          setEmailError(null)
+          setError(null)
+        }}
+        autoCapitalize="none"
+        autoComplete="email"
+        autoCorrect={false}
+        keyboardType="email-address"
+        textContentType="emailAddress"
+        returnKeyType="next"
+        onSubmitEditing={() => passwordRef.current?.focus()}
+        error={emailError}
       />
-
-      <Controller
-        control={control}
-        name="password"
-        render={({ field: { onChange, onBlur, value } }) => (
-          <PasswordField
-            label="Password"
-            autoComplete="password"
-            textContentType="password"
-            onBlur={onBlur}
-            onChangeText={onChange}
-            value={value}
-            error={errors.password?.message}
-            returnKeyType="go"
-            onSubmitEditing={() => void onSubmit()}
-          />
-        )}
+      <PasswordField
+        ref={passwordRef}
+        label="Password"
+        placeholder="Enter your password"
+        value={password}
+        onChangeText={(t) => {
+          setPassword(t)
+          setError(null)
+        }}
+        autoComplete="password"
+        textContentType="password"
+        returnKeyType="go"
+        onSubmitEditing={() => void onSubmit()}
+        error={error}
       />
-
-      <Link href={SCREEN_FORGOT_PASSWORD} asChild>
-        <Pressable className="self-start" hitSlop={6} style={{ paddingVertical: 2 }}>
-          <Text style={{ fontFamily: FONT.bodySemibold, fontSize: 14, color: BRAND_PRIMARY_DARK }}>
-            Forgot password?
-          </Text>
-        </Pressable>
-      </Link>
-
-      <Button loading={busy} disabled={googleBusy} onPress={() => void onSubmit()} style={{ marginTop: 8 }}>
-        Sign in
-      </Button>
-
-      {showGoogle ? (
-        <>
-          <View className="flex-row items-center" style={{ gap: 12 }}>
-            <View style={{ height: 1, flex: 1, backgroundColor: BORDER_SUBTLE }} />
-            <Text style={{ fontFamily: FONT.bodyMedium, fontSize: 12, color: TEXT_TERTIARY, textTransform: 'uppercase' }}>
-              or
-            </Text>
-            <View style={{ height: 1, flex: 1, backgroundColor: BORDER_SUBTLE }} />
-          </View>
-          <Button
-            variant="secondary"
-            loading={googleBusy}
-            disabled={busy}
-            onPress={() => void continueWithGoogle()}
-            accessibilityLabel="Continue with Google"
-          >
-            <View className="flex-row items-center" style={{ gap: 10 }}>
-              <AppIcon name="logo-google" size={20} color="#4285F4" />
-              <Text style={{ fontFamily: FONT.heading, fontSize: 17, letterSpacing: 0.6, color: TEXT_HEADING }}>
-                Continue with Google
-              </Text>
-            </View>
-          </Button>
-        </>
-      ) : null}
-
-      {signUpFooter}
+      {forgotLink}
     </View>
   )
 
-  if (embedded) {
-    return fields
-  }
+  const actions = (
+    <View style={{ gap: 12 }}>
+      <Button loading={isLoading || checking} disabled={googleBusy} onPress={() => void onSubmit()}>
+        Sign in
+      </Button>
+      <View className="flex-row items-center" style={{ gap: 12 }}>
+        <View style={{ height: 1, flex: 1, backgroundColor: BORDER_SUBTLE }} />
+        <Text style={{ fontFamily: FONT.body, fontSize: 13, color: TEXT_MUTED }}>or</Text>
+        <View style={{ height: 1, flex: 1, backgroundColor: BORDER_SUBTLE }} />
+      </View>
+      <Button
+        variant="secondary"
+        loading={googleBusy}
+        disabled={busy}
+        onPress={() => void continueWithGoogle()}
+        accessibilityLabel="Continue with Google"
+      >
+        <View className="flex-row items-center" style={{ gap: 10 }}>
+          <GoogleGLogo size={20} />
+          <Text style={{ fontFamily: FONT.heading, fontSize: 17, letterSpacing: 0.68, color: TEXT_HEADING }}>
+            Continue with Google
+          </Text>
+        </View>
+      </Button>
+      <LegalConsentText />
+      <View className="flex-row flex-wrap justify-center" style={{ gap: 4 }}>
+        <Text style={{ fontFamily: FONT.body, fontSize: 14, color: TEXT_MUTED }}>New to Tastyplates?</Text>
+        {embedded && onSwitchToSignUp ? (
+          <Pressable accessibilityRole="link" onPress={onSwitchToSignUp} hitSlop={6}>
+            {createAccount}
+          </Pressable>
+        ) : (
+          <Link href={loginScreenHref({ mode: 'signup', resume })} asChild>
+            <Pressable accessibilityRole="link" hitSlop={6}>
+              {createAccount}
+            </Pressable>
+          </Link>
+        )}
+      </View>
+    </View>
+  )
+
+  // Actions sit right under the fields, as on Sign up.
+  const content = (
+    <View style={{ gap: 24 }}>
+      {fields}
+      {actions}
+    </View>
+  )
+
+  if (embedded) return content
 
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      className="flex-1"
-    >
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        contentContainerClassName="grow px-4 pb-8 pt-1"
-      >
-        {fields}
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} className="flex-1">
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 24, paddingBottom: 24 }}>
+        {content}
       </ScrollView>
     </KeyboardAvoidingView>
   )

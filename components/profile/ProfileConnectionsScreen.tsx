@@ -40,10 +40,6 @@ import {
   type RestaurantUserRow,
 } from '@/services/restaurantUserService'
 
-const ROW_SEPARATOR = () => (
-  <View style={{ height: 1, backgroundColor: '#e5e7eb', marginHorizontal: 20 }} />
-)
-
 type TabCacheStatus = 'idle' | 'loading' | 'ready' | 'error'
 
 type TabCache = {
@@ -128,7 +124,6 @@ function ConnectionsListPanel({
           followLoading={followBusyId === user.id}
           showFollowButton={Boolean(viewerId) && !isSelf}
           useFollowBackLabel={tab === 'followers'}
-          isSelf={isSelf}
           onToggleFollow={() => onToggleFollow(user.id, isFollowing)}
         />
       )
@@ -157,7 +152,6 @@ function ConnectionsListPanel({
       nestedScrollEnabled
       removeClippedSubviews={false}
       keyExtractor={(item) => item.follow_id}
-      ItemSeparatorComponent={ROW_SEPARATOR}
       refreshControl={
         <RefreshControl
           refreshing={cache.refreshing}

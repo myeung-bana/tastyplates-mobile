@@ -187,7 +187,6 @@ export function UnifiedProfileView({
         <Text style={{ marginTop: 14, fontFamily: FONT.heading, fontSize: 24, color: TEXT_HEADING }}>
           {displayNameSubtitle?.trim() || blockedHandle}
         </Text>
-        <Text style={{ marginTop: 4, fontFamily: FONT.body, fontSize: 14, color: TEXT_MUTED }}>{blockedHandle}</Text>
         <View style={{ marginTop: 24, alignSelf: 'stretch', borderRadius: 16, backgroundColor: SURFACE_FOG, padding: 18, gap: 6 }}>
           <Text style={{ fontFamily: FONT.heading, fontSize: 17, color: TEXT_HEADING }}>You blocked {blockedHandle}</Text>
           <Text style={{ fontFamily: FONT.body, fontSize: 13, lineHeight: 19, color: TEXT_MUTED }}>
@@ -375,7 +374,6 @@ function ProfileMeSection({
   const router = useRouter()
   const handle = headlineHandle.startsWith('@') ? headlineHandle : `@${headlineHandle}`
   const title = displayName?.trim() && displayName.trim() !== handle ? displayName.trim() : handle
-  const showHandle = title !== handle
   // Toronto · From Seoul · Since Mar 2025 (design P1/P2), each with its own icon.
   const meta = [
     currentLocationLabel?.trim() ? { icon: 'map-pin' as const, label: currentLocationLabel.trim() } : null,
@@ -450,25 +448,9 @@ function ProfileMeSection({
         >
           {title}
         </Text>
-        {showHandle ? (
-          <Text style={{ marginTop: 4, fontFamily: FONT.body, fontSize: 14, color: TEXT_MUTED }}>{handle}</Text>
-        ) : null}
-
-        {bio?.trim()?.length ? (
-          <Text
-            className="text-center"
-            style={{ marginTop: 10, maxWidth: 320, fontFamily: FONT.body, fontSize: 14, lineHeight: 20, color: TEXT_BODY }}
-          >
-            {bio}
-          </Text>
-        ) : isOwnProfile ? (
-          <Text className="text-center" style={{ marginTop: 10, fontFamily: FONT.body, fontSize: 13, color: TEXT_TERTIARY }}>
-            Add a short bio from Edit profile.
-          </Text>
-        ) : null}
-
+        {/* Name → palate pills → Posts / Followers / Following → bio. The @handle lives in the top bar. */}
         {palates.length > 0 ? (
-          <View className="flex-row flex-wrap items-center justify-center" style={{ marginTop: 12, gap: 6 }}>
+          <View className="flex-row flex-wrap items-center justify-center" style={{ marginTop: 10, gap: 6 }}>
             {palates.map((p) => (
               <View
                 key={p}
@@ -478,6 +460,51 @@ function ProfileMeSection({
               </View>
             ))}
           </View>
+        ) : null}
+
+        <View className="flex-row items-center justify-center" style={{ marginTop: 18, alignSelf: 'stretch' }}>
+          <ProfileStatColumn label="Posts" value={stats.posts} loading={statsLoading} />
+          <StatDivider />
+          <ProfileStatColumn
+            label="Followers"
+            value={stats.followers}
+            loading={statsLoading}
+            button
+            onPress={() => {
+              void Haptics.selectionAsync()
+              router.push({
+                pathname: SCREEN_PUBLIC_PROFILE_CONNECTIONS,
+                params: { userId: routeUserId, tab: 'followers' },
+              })
+            }}
+          />
+          <StatDivider />
+          <ProfileStatColumn
+            label="Following"
+            value={stats.following}
+            loading={statsLoading}
+            button
+            onPress={() => {
+              void Haptics.selectionAsync()
+              router.push({
+                pathname: SCREEN_PUBLIC_PROFILE_CONNECTIONS,
+                params: { userId: routeUserId, tab: 'following' },
+              })
+            }}
+          />
+        </View>
+
+        {bio?.trim()?.length ? (
+          <Text
+            className="text-center"
+            style={{ marginTop: 16, maxWidth: 290, fontFamily: FONT.body, fontSize: 14, lineHeight: 20, color: TEXT_BODY }}
+          >
+            {bio}
+          </Text>
+        ) : isOwnProfile ? (
+          <Text className="text-center" style={{ marginTop: 16, maxWidth: 290, fontFamily: FONT.body, fontSize: 13, color: TEXT_TERTIARY }}>
+            Add a short bio from Edit profile.
+          </Text>
         ) : null}
 
         {meta.length > 0 ? (
@@ -490,38 +517,6 @@ function ProfileMeSection({
             ))}
           </View>
         ) : null}
-      </View>
-
-      <View className="flex-row items-center justify-center" style={{ marginTop: 18 }}>
-        <ProfileStatColumn label="Posts" value={stats.posts} loading={statsLoading} />
-        <StatDivider />
-        <ProfileStatColumn
-          label="Followers"
-          value={stats.followers}
-          loading={statsLoading}
-          button
-          onPress={() => {
-            void Haptics.selectionAsync()
-            router.push({
-              pathname: SCREEN_PUBLIC_PROFILE_CONNECTIONS,
-              params: { userId: routeUserId, tab: 'followers' },
-            })
-          }}
-        />
-        <StatDivider />
-        <ProfileStatColumn
-          label="Following"
-          value={stats.following}
-          loading={statsLoading}
-          button
-          onPress={() => {
-            void Haptics.selectionAsync()
-            router.push({
-              pathname: SCREEN_PUBLIC_PROFILE_CONNECTIONS,
-              params: { userId: routeUserId, tab: 'following' },
-            })
-          }}
-        />
       </View>
 
       <View className="flex-row items-center" style={{ marginTop: 18, gap: 10 }}>

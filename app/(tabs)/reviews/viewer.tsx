@@ -227,7 +227,7 @@ function ReviewViewerBody({
           {rating != null ? <Stars value={rating} /> : null}
 
           {title ? (
-            <Text style={{ fontFamily: FONT.heading, fontSize: 20, lineHeight: 26, color: TEXT_HEADING }}>{title}</Text>
+            <Text style={{ fontFamily: FONT.bodyBold, fontSize: 16, lineHeight: 22, color: TEXT_HEADING }}>{title}</Text>
           ) : null}
 
           {body ? (
