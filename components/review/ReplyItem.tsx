@@ -12,7 +12,7 @@ import {
   TEXT_TERTIARY,
 } from '@/constants/brand'
 import { FONT } from '@/constants/typography'
-import { useModeration } from '@/contexts/ModerationContext'
+import { useModerationSafe } from '@/contexts/ModerationContext'
 import { publicProfileFromAuthorFields, pushPublicProfile } from '@/lib/publicProfileNavigation'
 import { resolveReviewAuthorAvatarUrl, resolveReviewAuthorLabel } from '@/lib/reviewAuthorDisplay'
 import { formatLikeCount, formatRelativeTime, stripTags } from '@/lib/utils'
@@ -54,7 +54,8 @@ export function ReplyItem({
   const liked = userLiked ?? reply.user_liked ?? false
   const when = formatRelativeTime(reply.created_at).replace(/ ago$/, '')
 
-  const { openContentActions, canModerate } = useModeration()
+  // Rows also render inside the comments sheet (a portal above ModerationProvider).
+  const { openContentActions, canModerate } = useModerationSafe()
   const openActions = canModerate(authorId)
     ? () => openContentActions({ targetType: 'comment', targetId: reply.id, ownerId: authorId, ownerLabel: name })
     : undefined

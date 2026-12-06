@@ -12,21 +12,26 @@ import {
 export type ReviewAuthorProfileLike = TrendingReviewAuthor | null | undefined
 
 /** `user_profiles.username` → email local part → fallback. Never uses auth `displayName`. */
+/** Trimmed string, or '' for anything that isn't one (API rows aren't always well-typed). */
+function str(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
 export function resolveReviewAuthorLabel(
   profile: ReviewAuthorProfileLike,
   fallback = 'Member',
 ): string {
-  const u = profile?.username?.trim()
+  const u = str(profile?.username)
   if (u) return u.startsWith('@') ? u : `@${u}`
-  const displayName = profile?.user?.displayName?.trim()
+  const displayName = str(profile?.user?.displayName)
   if (displayName) return displayName
-  const email = profile?.user?.email?.trim()
+  const email = str(profile?.user?.email)
   if (email && email.includes('@')) return email.split('@')[0] ?? fallback
   return fallback
 }
 
 export function resolveReviewAuthorAvatarUrl(profile: ReviewAuthorProfileLike): string | null {
-  const url = profile?.user?.avatarUrl?.trim()
+  const url = str(profile?.user?.avatarUrl)
   return url || null
 }
 

@@ -5,6 +5,7 @@ import { router, type Router } from 'expo-router'
 import { errorOccurred } from '@/constants/messages'
 import { SCREEN_HOME, SCREEN_REVIEW_COMMENTS } from '@/constants/screens'
 import { useAuth } from '@/hooks/useAuth'
+import { useOwnProfilePresentation } from '@/hooks/useOwnProfilePresentation'
 import { useNhostSession } from '@/hooks/useNhostSession'
 import { pushLoginScreen } from '@/lib/authRoutes'
 import { AUTH_WALL } from '@/constants/authWalls'
@@ -36,6 +37,8 @@ export function useReviewComments({
 }: UseReviewCommentsOptions) {
   const { isAuthenticated } = useAuth()
   const { authUser, profile } = useNhostSession()
+  // Full own profile (handle + photo resolved like the profile page) for a comment you just posted.
+  const own = useOwnProfilePresentation()
 
   const [restaurantUuid, setRestaurantUuid] = useState<string | null>(restaurantUuidProp ?? null)
   const [replies, setReplies] = useState<ReplyRow[]>([])
@@ -224,11 +227,11 @@ export function useReviewComments({
       created_at: new Date().toISOString(),
       AuthorProfile: {
         user_id: authUser.id,
-        username: profile?.username ?? null,
+        username: own.restaurantUser?.username?.trim() || profile?.username || null,
         palates: null,
         user: {
-          avatarUrl: profile?.avatarUrl ?? null,
-          displayName: profile?.displayName ?? null,
+          avatarUrl: own.avatarUrl ?? profile?.avatarUrl ?? null,
+          displayName: own.displayName || profile?.displayName || null,
           email: authUser.email ?? null,
         },
       },
@@ -253,25 +256,44 @@ export function useReviewComments({
         restaurant_uuid: restaurantId,
       })
 
-      const confirmed = result.comment as ReplyRow
-      const confirmedReplies = optimisticReplies.map((row) =>
-        row.id === optimisticId
-          ? { ...confirmed, AuthorProfile: optimisticReply.AuthorProfile }
-          : row,
-      )
-      applyReplies(confirmedReplies, prevTotal + 1)
-      setReplyLikes((m) => {
-        const next = { ...m }
-        delete next[optimisticId]
-        next[confirmed.id] = confirmed.likes_count ?? 0
-        return next
-      })
-      setReplyUserLiked((m) => {
-        const next = { ...m }
-        delete next[optimisticId]
-        next[confirmed.id] = false
-        return next
-      })
+      const confirmed = (result?.comment ?? null) as ReplyRow | null
+      // Saved: swap the temporary row for the real one. If the reply has no row, keep the
+      // temporary one — the next load replaces it.
+      if (confirmed?.id) {
+        const confirmedId = confirmed.id
+        const confirmedLikes = confirmed.likes_count ?? 0
+        const savedRow: ReplyRow = {
+          ...optimisticReply,
+          ...confirmed,
+          content: confirmed.content ?? optimisticReply.content,
+          created_at: confirmed.created_at ?? optimisticReply.created_at,
+          AuthorProfile: optimisticReply.AuthorProfile,
+        }
+        applyReplies(
+          optimisticReplies.map((row) => (row.id === optimisticId ? savedRow : row)),
+          prevTotal + 1,
+        )
+        setReplyLikes((m) => {
+          const next = { ...m }
+          delete next[optimisticId]
+          next[confirmedId] = confirmedLikes
+          return next
+        })
+        setReplyUserLiked((m) => {
+          const next = { ...m }
+          delete next[optimisticId]
+          next[confirmedId] = false
+          return next
+        })
+      }
+      // Quietly reload so every row carries the server's handle and avatar.
+      void reviewService
+        .fetchCommentReplies(reviewId, { limit: replyLimit })
+        .then((data) => {
+          applyReplies(data.replies, data.meta.total)
+          syncReplyLikeMaps(data.replies)
+        })
+        .catch(() => undefined)
     } catch {
       applyReplies(
         prevReplies.filter((row) => row.id !== optimisticId),
@@ -284,6 +306,11 @@ export function useReviewComments({
   }, [
     applyReplies,
     authUser,
+    own.avatarUrl,
+    own.displayName,
+    own.restaurantUser?.username,
+    replyLimit,
+    syncReplyLikeMaps,
     commentText,
     cooldown,
     isAuthenticated,

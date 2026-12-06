@@ -43,6 +43,25 @@ export function useModeration(): ModerationContextValue {
   return ctx
 }
 
+/** Latest provider value, for UI rendered outside the provider tree (bottom-sheet portals). */
+const moderationRef: { current: ModerationContextValue | null } = { current: null }
+
+const NO_MODERATION: ModerationContextValue = {
+  openContentActions: () => undefined,
+  canModerate: () => false,
+  confirmBlockUser: () => undefined,
+  openReport: () => undefined,
+}
+
+/**
+ * Like {@link useModeration}, but safe inside `@gorhom/bottom-sheet` modals: they render through a
+ * portal above `ModerationProvider`, so the context is missing there. Falls back to the provider's
+ * latest value (actions still work), or to no-ops before it has mounted.
+ */
+export function useModerationSafe(): ModerationContextValue {
+  return useContext(ModerationContext) ?? moderationRef.current ?? NO_MODERATION
+}
+
 export function ModerationProvider({ children }: PropsWithChildren): JSX.Element {
   const { isAuthenticated, user } = useAuth()
   const { openAuthSheet } = useAuthSheet()
@@ -154,6 +173,7 @@ export function ModerationProvider({ children }: PropsWithChildren): JSX.Element
     () => ({ openContentActions, canModerate, confirmBlockUser, openReport }),
     [openContentActions, canModerate, confirmBlockUser, openReport],
   )
+  moderationRef.current = value
 
   return (
     <ModerationContext.Provider value={value}>

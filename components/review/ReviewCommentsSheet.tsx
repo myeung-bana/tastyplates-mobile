@@ -157,7 +157,6 @@ export const ReviewCommentsSheet = forwardRef<ReviewCommentsSheetHandle, ReviewC
             keyExtractor={(item) => item.id}
             ListHeaderComponent={listHeader}
             contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 8 }}
-            stickyHeaderIndices={[0]}
             keyboardShouldPersistTaps="handled"
             onRefresh={() => void loadReplies({ pull: true })}
             refreshing={refreshing}

@@ -156,13 +156,13 @@ export const ReviewCommentsComposer = forwardRef<RNTextInput, ReviewCommentsComp
           </View>
         ) : null}
         {isAuthenticated ? (
-          // Composer meta (design R3): cooldown after posting, then the character count.
+          // Composer meta: cooldown note right after posting, then the character count.
           <View className="flex-row justify-between" style={{ paddingLeft: 42 }}>
             <Text
               accessibilityLiveRegion="polite"
               style={{ fontFamily: FONT.body, fontSize: 12, color: cooldown > 0 ? BRAND_PRIMARY_DARK : TEXT_MUTED }}
             >
-              {cooldown > 0 ? `Posted · next comment in ${cooldown}s` : 'Visible to everyone on this review'}
+              {cooldown > 0 ? `Posted · next comment in ${cooldown}s` : ''}
             </Text>
             <Text style={{ fontFamily: FONT.body, fontSize: 12, color: TEXT_MUTED }}>
               {commentText.length.toLocaleString()} / {commentMaxLength.toLocaleString()}
