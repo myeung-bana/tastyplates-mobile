@@ -125,6 +125,8 @@ export const SCREEN_OWN_PROFILE = '/(tabs)/profile' as const
 export const SCREEN_EDIT_PROFILE = '/(tabs)/profile/edit' as const
 export const SCREEN_EDIT_PROFILE_PALATES = '/(tabs)/profile/edit-palates' as const
 export const SCREEN_EDIT_PROFILE_DISPLAY_NAME = '/(tabs)/profile/edit-display-name' as const
+export const SCREEN_EDIT_PROFILE_BIO = '/(tabs)/profile/edit-bio' as const
+export const SCREEN_EDIT_PROFILE_LOCATIONS = '/(tabs)/profile/edit-locations' as const
 export const SCREEN_PUBLIC_PROFILE = '/(tabs)/profile/[userId]' as const
 export const SCREEN_PUBLIC_PROFILE_CONNECTIONS =
   '/(tabs)/profile/[userId]/connections' as const

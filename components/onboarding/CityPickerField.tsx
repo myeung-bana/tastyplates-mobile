@@ -1,6 +1,6 @@
 import { Pressable, Text, View } from 'react-native'
 
-import { AppIcon } from '@/components/ui/AppIcon'
+import { AppIcon, type AppIconName } from '@/components/ui/AppIcon'
 import {
   BORDER_SUBTLE,
   DANGER,
@@ -19,6 +19,8 @@ type Props = {
   helper?: string
   invalid?: boolean
   placeholder?: string
+  /** Leading icon; map pin by default. */
+  icon?: AppIconName
 }
 
 /** Tappable city row (design G6 / P5): pin, value or "Search any city", clear ✕. */
@@ -30,6 +32,7 @@ export function CityPickerField({
   helper,
   invalid = false,
   placeholder = 'Search any city',
+  icon = 'map-pin',
 }: Props): JSX.Element {
   const hasValue = Boolean(value?.trim())
   return (
@@ -48,7 +51,7 @@ export function CityPickerField({
           gap: 10,
         }}
       >
-        <AppIcon name="map-pin" size={18} color={hasValue ? TEXT_HEADING : TEXT_TERTIARY} />
+        <AppIcon name={icon} size={18} color={hasValue ? TEXT_HEADING : TEXT_TERTIARY} />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${label}. ${hasValue ? value : placeholder}`}

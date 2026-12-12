@@ -1,618 +1,289 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-  View,
-} from 'react-native'
-import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { useEffect, useRef, type ReactNode } from 'react'
+import { ActivityIndicator, Image, Pressable, ScrollView, Text, View } from 'react-native'
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router'
-import { useNhostClient } from '@nhost/react'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import * as Haptics from 'expo-haptics'
 
-import { EditProfileTopNav } from '@/components/profile/EditProfileTopNav'
-import { ProfileCityPickerOverlay } from '@/components/profile/ProfileCityPickerOverlay'
-import { AppIcon } from '@/components/ui/AppIcon'
+import { EditBackButton } from '@/components/profile/edit/EditBackButton'
+import { ProfilePhotoSheet } from '@/components/profile/ProfilePhotoSheet'
+import { AppIcon, type AppIconName } from '@/components/ui/AppIcon'
+import { BowlIcon } from '@/components/ui/BowlIcon'
 import { Button } from '@/components/ui/Button'
-import { ModalSheet } from '@/components/ui/ModalSheet'
-import { TextField } from '@/components/ui/TextField'
 import {
   BORDER_SUBTLE,
   BRAND_PRIMARY,
-  DANGER,
   SURFACE_CARD,
   TEXT_HEADING,
   TEXT_MUTED,
   TEXT_TERTIARY,
 } from '@/constants/brand'
 import {
-  maximumBioLength,
-  palateExactLimitMessage,
-  profileUpdateFailed,
-} from '@/constants/messages'
-import { useEditProfileDraft, type DisplayNameDraft } from '@/contexts/EditProfileDraftContext'
-import {
+  SCREEN_EDIT_PROFILE_BIO,
   SCREEN_EDIT_PROFILE_DISPLAY_NAME,
+  SCREEN_EDIT_PROFILE_LOCATIONS,
   SCREEN_EDIT_PROFILE_PALATES,
   SCREEN_LOGIN,
+  SCREEN_PROFILE,
   SCREEN_SETTINGS_ACCOUNT_SECURITY,
 } from '@/constants/screens'
 import { FONT } from '@/constants/typography'
-import { aboutMeMaxLimit, palateLimit } from '@/constants/validation'
+import { useEditProfile } from '@/contexts/EditProfileContext'
 import { useAuth } from '@/hooks/useAuth'
-import { invalidateOwnRestaurantUserCache } from '@/hooks/useOwnProfilePresentation'
 import { useHideTabBarWhileFocused } from '@/hooks/useHideTabBarWhileFocused'
-import { buildDisplayName, detectDisplayNameVariant, DISPLAY_NAME_VARIANTS } from '@/lib/displayNameOptions'
-import type { ProfileCitySelection } from '@/lib/googlePlaces'
+import { useProfilePhotoChange } from '@/hooks/useProfilePhotoChange'
 import { labelForPalateKey } from '@/lib/palateLabels'
+import { resolveProfileAvatarSource } from '@/lib/profileAvatar'
 import { palateKeysFromProfile } from '@/lib/profilePalateKeys'
-import {
-  fetchRestaurantUserById,
-  updateRestaurantUserProfile,
-  type UserProfileLocationSnapshot,
-} from '@/services/restaurantUserService'
-import { toast } from '@/utils/toast'
+import { normalizeLegacyProfileAvatar } from '@/services/restaurantUserService'
 
-type LocationPickerTarget = 'current' | 'hometown'
-
-type ProfileLocationFormValue = {
-  label: string
-  latitude: number
-  longitude: number
-  googlePlaceId: string | null
-  cmsSlug: string | null
+/** "Toronto, Ontario, Canada" → "Toronto" for the one-line card value. */
+function cityName(label: string | null | undefined): string {
+  return label?.split(',')[0]?.trim() ?? ''
 }
 
-type FormSnapshot = {
-  aboutMe: string
-  palateKeys: string[]
-  name: DisplayNameDraft
-  currentLocation: ProfileLocationFormValue | null
-  hometownLocation: ProfileLocationFormValue | null
-}
-
-/** Field names for the discard prompt (design P7): "Your edits to bio and hometown…". */
-function changedFieldLabels(a: FormSnapshot, b: FormSnapshot): string[] {
-  const out: string[] = []
-  if (a.aboutMe.trim() !== b.aboutMe.trim()) out.push('bio')
-  if (JSON.stringify(a.name) !== JSON.stringify(b.name)) out.push('display name')
-  if (locationFormKey(a.currentLocation) !== locationFormKey(b.currentLocation)) out.push('current city')
-  if (locationFormKey(a.hometownLocation) !== locationFormKey(b.hometownLocation)) out.push('hometown')
-  if ([...a.palateKeys].sort().join() !== [...b.palateKeys].sort().join()) out.push('palates')
-  return out
-}
-
-function joinLabels(items: string[]): string {
-  if (items.length <= 1) return items[0] ?? 'your profile'
-  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
-}
-
-/** Older accounts have only a display name — split it to seed first / last. */
-function seedNames(first: string | null | undefined, last: string | null | undefined, display: string | null | undefined) {
-  const f = first?.trim() ?? ''
-  const l = last?.trim() ?? ''
-  if (f || l) return { firstName: f, lastName: l }
-  const parts = (display ?? '').trim().split(/\s+/).filter(Boolean)
-  return { firstName: parts[0] ?? '', lastName: parts.slice(1).join(' ') }
-}
-
-function locationFormKey(loc: ProfileLocationFormValue | null): string {
-  if (!loc) return ''
-  return JSON.stringify({
-    label: loc.label.trim(),
-    lat: loc.latitude,
-    lng: loc.longitude,
-    placeId: loc.googlePlaceId ?? '',
-    cmsSlug: loc.cmsSlug ?? '',
-  })
-}
-
-function snapshotKey(s: FormSnapshot): string {
-  return JSON.stringify({
-    aboutMe: s.aboutMe.trim(),
-    palates: [...s.palateKeys].sort(),
-    name: s.name,
-    current: locationFormKey(s.currentLocation),
-    hometown: locationFormKey(s.hometownLocation),
-  })
-}
-
-function locationFromApiRow(row: UserProfileLocationSnapshot | null | undefined): ProfileLocationFormValue | null {
-  if (!row?.label?.trim()) return null
-  const lat = row.latitude
-  const lng = row.longitude
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null
-  return {
-    label: row.label.trim(),
-    latitude: lat!,
-    longitude: lng!,
-    googlePlaceId: row.google_place_id?.trim() || null,
-    cmsSlug: row.slug?.trim().toLowerCase() || null,
-  }
-}
-
-function selectionToFormValue(selection: ProfileCitySelection): ProfileLocationFormValue {
-  return {
-    label: selection.label,
-    latitude: selection.latitude,
-    longitude: selection.longitude,
-    googlePlaceId: selection.google_place_id?.trim() || null,
-    cmsSlug: selection.location_slug?.trim().toLowerCase() || null,
-  }
-}
-
+/**
+ * Edit profile menu: avatar (opens Change photo) and one card per field. Each card opens its own
+ * screen that saves just that field, so nothing waits to be saved here — no Cancel or Done.
+ */
 export default function EditProfileScreen(): JSX.Element {
   const router = useRouter()
-  // `?open=palates` (e.g. "Set your palates" on a restaurant's reading card) jumps to Palates once loaded.
-  const { open } = useLocalSearchParams<{ open?: string }>()
-  const openedPalatesRef = useRef(false)
   const insets = useSafeAreaInsets()
-  const nhost = useNhostClient()
   const { isAuthenticated, loading: authLoading, user } = useAuth()
-  // Full-screen editor (design P5 / P5d / P6) — no floating tab bar.
   useHideTabBarWhileFocused()
+  const { row, loading, reload } = useEditProfile()
+  const photo = useProfilePhotoChange(user?.id, () => void reload())
 
-  const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
-  const { selectedPalates, setSelectedPalates, openPalatePicker, nameDraft, setNameDraft } = useEditProfileDraft()
-  const [aboutMe, setAboutMe] = useState('')
-  const [username, setUsername] = useState('')
-  const [currentLocation, setCurrentLocation] = useState<ProfileLocationFormValue | null>(null)
-  const [hometownLocation, setHometownLocation] = useState<ProfileLocationFormValue | null>(null)
-  const [activeLocationPicker, setActiveLocationPicker] = useState<LocationPickerTarget | null>(
-    null,
-  )
-  const [bioError, setBioError] = useState<string | null>(null)
-  const [palateError, setPalateError] = useState<string | null>(null)
-  const [discardOpen, setDiscardOpen] = useState(false)
-  const leaveAfterDiscardRef = useRef(false)
-
-  const initialRef = useRef<FormSnapshot | null>(null)
-
+  // `?open=palates` (a restaurant's "Set your palates") goes straight on to Palates.
+  const { open } = useLocalSearchParams<{ open?: string }>()
+  const openedRef = useRef(false)
   useEffect(() => {
-    if (!isAuthenticated || !user?.id) {
-      setLoading(false)
-      return
-    }
-
-    let cancelled = false
-    setLoading(true)
-
-    void (async () => {
-      try {
-        const row = await fetchRestaurantUserById(user.id)
-        if (cancelled) return
-
-        const bio = (row.about_me ?? '').trim()
-        const keys = palateKeysFromProfile(row.palates)
-        const handle = row.username?.trim().replace(/^@/, '') ?? ''
-        const seeded = seedNames(row.first_name, row.last_name, row.display_name)
-        const name: DisplayNameDraft = {
-          ...seeded,
-          variant: detectDisplayNameVariant(seeded.firstName, seeded.lastName, row.display_name),
-        }
-        const current = locationFromApiRow(row.current_location)
-        const hometown = locationFromApiRow(row.hometown)
-
-        setAboutMe(bio)
-        setSelectedPalates(new Set(keys))
-        setNameDraft(name)
-        setUsername(handle)
-        setCurrentLocation(current)
-        setHometownLocation(hometown)
-        setActiveLocationPicker(null)
-
-        initialRef.current = {
-          aboutMe: bio,
-          palateKeys: keys,
-          name,
-          currentLocation: current,
-          hometownLocation: hometown,
-        }
-      } catch (e) {
-        if (!cancelled) {
-          toast.error(e instanceof Error ? e.message : 'Could not load profile')
-        }
-      } finally {
-        if (!cancelled) setLoading(false)
-      }
-    })()
-
-    return () => {
-      cancelled = true
-    }
-  }, [isAuthenticated, user?.id])
-
-  const currentSnapshot = useMemo(
-    (): FormSnapshot => ({
-      aboutMe,
-      palateKeys: Array.from(selectedPalates),
-      name: nameDraft,
-      currentLocation,
-      hometownLocation,
-    }),
-    [aboutMe, selectedPalates, nameDraft, currentLocation, hometownLocation],
-  )
-
-  const handleOpenLocationPicker = useCallback((target: LocationPickerTarget) => {
-    setActiveLocationPicker(target)
-  }, [])
-
-  const handleCloseLocationPicker = useCallback(() => {
-    setActiveLocationPicker(null)
-  }, [])
-
-  const handleSelectProfileCity = useCallback(
-    (selection: ProfileCitySelection) => {
-      const value = selectionToFormValue(selection)
-      if (activeLocationPicker === 'current') {
-        setCurrentLocation(value)
-      } else if (activeLocationPicker === 'hometown') {
-        setHometownLocation(value)
-      }
-      setActiveLocationPicker(null)
-    },
-    [activeLocationPicker],
-  )
-
-  const isDirty = useMemo(() => {
-    if (!initialRef.current) return false
-    return snapshotKey(currentSnapshot) !== snapshotKey(initialRef.current)
-  }, [currentSnapshot])
-
-  const doneEnabled = isDirty && !saving && !loading
-
-  const handleOpenPalatePicker = useCallback(() => {
-    setPalateError(null)
-    openPalatePicker()
+    if (!row || open !== 'palates' || openedRef.current) return
+    openedRef.current = true
     router.push(SCREEN_EDIT_PROFILE_PALATES)
-  }, [openPalatePicker, router])
+  }, [open, router, row])
 
-  useEffect(() => {
-    if (loading || open !== 'palates' || openedPalatesRef.current) return
-    openedPalatesRef.current = true
-    handleOpenPalatePicker()
-  }, [handleOpenPalatePicker, loading, open])
+  if (!authLoading && !isAuthenticated) return <Redirect href={SCREEN_LOGIN} />
 
-  const handleCancel = useCallback(() => {
-    if (!isDirty) {
-      router.back()
-      return
-    }
-    setDiscardOpen(true)
-  }, [isDirty, router])
-
-  const discardFields = initialRef.current ? changedFieldLabels(currentSnapshot, initialRef.current) : []
-
-  const handleSave = useCallback(async () => {
-    if (!user?.id || !doneEnabled) return
-
-    setBioError(null)
-    setPalateError(null)
-
-    if (aboutMe.length > aboutMeMaxLimit) {
-      setBioError(maximumBioLength(aboutMeMaxLimit))
-      return
-    }
-    if (selectedPalates.size !== palateLimit) {
-      setPalateError(palateExactLimitMessage(palateLimit))
-      return
-    }
-
-    setSaving(true)
-    try {
-      const payload: Parameters<typeof updateRestaurantUserProfile>[0] = {
-        about_me: aboutMe.trim(),
-        palates: Array.from(selectedPalates),
-      }
-
-      const initial = initialRef.current
-      if (initial && JSON.stringify(initial.name) !== JSON.stringify(nameDraft)) {
-        payload.first_name = nameDraft.firstName.trim()
-        payload.last_name = nameDraft.lastName.trim()
-        const display = buildDisplayName(nameDraft.firstName, nameDraft.lastName, nameDraft.variant)
-        if (display) payload.display_name = display
-      }
-      if (
-        initial &&
-        locationFormKey(currentLocation) !== locationFormKey(initial.currentLocation)
-      ) {
-        payload.current_location = currentLocation
-          ? {
-              label: currentLocation.label,
-              latitude: currentLocation.latitude,
-              longitude: currentLocation.longitude,
-              google_place_id: currentLocation.googlePlaceId,
-              location_slug: currentLocation.cmsSlug,
-            }
-          : null
-      }
-      if (
-        initial &&
-        locationFormKey(hometownLocation) !== locationFormKey(initial.hometownLocation)
-      ) {
-        payload.hometown = hometownLocation
-          ? {
-              label: hometownLocation.label,
-              latitude: hometownLocation.latitude,
-              longitude: hometownLocation.longitude,
-              google_place_id: hometownLocation.googlePlaceId,
-              location_slug: hometownLocation.cmsSlug,
-            }
-          : null
-      }
-
-      await updateRestaurantUserProfile(payload)
-      invalidateOwnRestaurantUserCache(user.id)
-      await nhost.auth.refreshSession()
-
-      toast.success('Profile updated')
-      router.back()
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : profileUpdateFailed)
-    } finally {
-      setSaving(false)
-    }
-  }, [
-    aboutMe,
-    currentLocation,
-    doneEnabled,
-    hometownLocation,
-    nameDraft,
-    nhost.auth,
-    router,
-    selectedPalates,
-    user?.id,
-  ])
-
-  if (!authLoading && !isAuthenticated) {
-    return <Redirect href={SCREEN_LOGIN} />
+  const goBack = () => {
+    if (router.canGoBack()) router.back()
+    else router.replace(SCREEN_PROFILE)
   }
 
-  const displayPreview = buildDisplayName(nameDraft.firstName, nameDraft.lastName, nameDraft.variant)
-  const variantHint = DISPLAY_NAME_VARIANTS.find((v) => v.id === nameDraft.variant)?.hint ?? ''
+  const avatarUrl = row ? normalizeLegacyProfileAvatar(row.avatarUrl, row.profile_image) : null
+  const avatarSource = photo.pendingUri ? { uri: photo.pendingUri } : resolveProfileAvatarSource(avatarUrl)
+  const displayName = row?.display_name?.trim() || 'Add your name'
+  const handle = row?.username?.trim().replace(/^@/, '') ?? ''
+  const bio = row?.about_me?.trim() ?? ''
+  const palates = row ? palateKeysFromProfile(row.palates).map(labelForPalateKey).filter(Boolean) : []
+  const current = cityName(row?.current_location?.label)
+  const hometown = cityName(row?.hometown?.label)
+  const locations = current ? (hometown ? `${current} · From ${hometown}` : current) : ''
 
   return (
-    <View className="flex-1" style={{ backgroundColor: SURFACE_CARD }}>
-      <EditProfileTopNav
-        onCancel={handleCancel}
-        onDone={() => {
-          void handleSave()
-        }}
-        doneEnabled={doneEnabled}
-        saving={saving}
-      />
+    <View style={{ flex: 1, backgroundColor: SURFACE_CARD }}>
+      <View style={{ paddingTop: insets.top }}>
+        <View className="flex-row items-center" style={{ height: 52, paddingHorizontal: 20 }}>
+          <EditBackButton onPress={goBack} />
+          <Text
+            accessibilityRole="header"
+            numberOfLines={1}
+            className="flex-1 text-center"
+            style={{ fontFamily: FONT.heading, fontSize: 17, color: TEXT_HEADING }}
+          >
+            Edit profile
+          </Text>
+          <View style={{ width: 44 }} />
+        </View>
+      </View>
 
-      {loading ? (
-        <View className="flex-1 items-center justify-center">
-          <ActivityIndicator color={BRAND_PRIMARY} size="large" />
+      {!row ? (
+        <View className="flex-1 items-center justify-center" style={{ gap: 14, paddingHorizontal: 24 }}>
+          {loading ? (
+            <ActivityIndicator color={BRAND_PRIMARY} size="large" />
+          ) : (
+            <>
+              <Text style={{ fontFamily: FONT.body, fontSize: 15, color: TEXT_MUTED, textAlign: 'center' }}>
+                Couldn’t load your profile.
+              </Text>
+              <Button variant="outline" size="md" onPress={() => void reload().catch(() => undefined)}>
+                Try again
+              </Button>
+            </>
+          )}
         </View>
       ) : (
-        <KeyboardAvoidingView
-          className="flex-1"
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          keyboardVerticalOffset={insets.top + 52}
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}
+          showsVerticalScrollIndicator={false}
         >
-          <ScrollView
-            style={{ flex: 1 }}
-            contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 20, paddingBottom: insets.bottom + 40, gap: 20 }}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-          >
-            <View style={{ gap: 8 }}>
-              <View className="flex-row items-baseline justify-between">
-                <Text style={{ fontFamily: FONT.bodySemibold, fontSize: 13, color: TEXT_HEADING }}>Bio</Text>
-                <Text style={{ fontFamily: FONT.body, fontSize: 12, color: TEXT_MUTED }}>
-                  {aboutMe.length} / {aboutMeMaxLimit}
-                </Text>
-              </View>
-              <TextField
-                accessibilityLabel="Bio"
-                value={aboutMe}
-                onChangeText={(t) => {
-                  setBioError(null)
-                  setAboutMe(t)
+          <View className="items-center" style={{ paddingTop: 16, paddingBottom: 22, gap: 12 }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Change profile photo"
+              onPress={photo.openSheet}
+              disabled={photo.uploading}
+              className="active:opacity-90"
+            >
+              <Image
+                source={avatarSource}
+                style={{ width: 104, height: 104, borderRadius: 52, backgroundColor: BORDER_SUBTLE }}
+              />
+              {photo.uploading ? (
+                <View
+                  className="absolute items-center justify-center"
+                  style={{ inset: 0, borderRadius: 52, backgroundColor: 'rgba(49,52,63,0.35)' }}
+                >
+                  <ActivityIndicator color="#FFFFFF" />
+                </View>
+              ) : null}
+              <View
+                className="absolute items-center justify-center"
+                style={{
+                  right: -2,
+                  bottom: -2,
+                  width: 32,
+                  height: 32,
+                  borderRadius: 16,
+                  borderWidth: 3,
+                  borderColor: SURFACE_CARD,
+                  backgroundColor: BRAND_PRIMARY,
                 }}
-                editable={!saving}
-                multiline
-                height={96}
-                placeholder="What do you love to eat?"
-                maxLength={aboutMeMaxLimit}
-                error={bioError}
-              />
-            </View>
-
-            {/* Design P5: one bordered group of rows — details, cities, palates. */}
-            <View style={{ borderRadius: 12, borderWidth: 1.5, borderColor: BORDER_SUBTLE, overflow: 'hidden' }}>
-              <GroupRow
-                label="Username"
-                value={username ? `@${username}` : '@member'}
-                valueColor={TEXT_TERTIARY}
-                accessibilityHint="Your username can’t be changed"
-                trailing={<AppIcon name="lock" size={16} color={TEXT_TERTIARY} />}
-              />
-              <GroupRow
-                label="Display name"
-                value={displayPreview || 'Add your name'}
-                valueColor={displayPreview ? TEXT_HEADING : TEXT_TERTIARY}
-                trailing={variantHint ? <Text style={{ fontFamily: FONT.body, fontSize: 13, color: TEXT_TERTIARY }}>{variantHint}</Text> : null}
-                onPress={() => router.push(SCREEN_EDIT_PROFILE_DISPLAY_NAME)}
-                disabled={saving}
-              />
-              <GroupRow
-                label="Current city"
-                value={currentLocation?.label ?? 'Add your city'}
-                valueColor={currentLocation ? TEXT_HEADING : TEXT_TERTIARY}
-                onPress={() => handleOpenLocationPicker('current')}
-                disabled={saving}
-              />
-              <GroupRow
-                label="Hometown · optional"
-                value={hometownLocation?.label ?? 'Add your hometown'}
-                valueColor={hometownLocation ? TEXT_HEADING : TEXT_TERTIARY}
-                trailing={
-                  hometownLocation ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="Clear hometown"
-                      hitSlop={10}
-                      onPress={() => setHometownLocation(null)}
-                      className="active:opacity-60"
-                    >
-                      <AppIcon name="x-circle" size={18} color={TEXT_TERTIARY} />
-                    </Pressable>
-                  ) : null
-                }
-                onPress={() => handleOpenLocationPicker('hometown')}
-                disabled={saving}
-              />
-              <GroupRow label={`Palates · exactly ${palateLimit}`} onPress={handleOpenPalatePicker} disabled={saving} last>
-                {selectedPalates.size > 0 ? (
-                  <View className="flex-row flex-wrap" style={{ gap: 6 }}>
-                    {Array.from(selectedPalates).map((key) => (
-                      <View
-                        key={key}
-                        className="justify-center"
-                        style={{ height: 28, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1.5, borderColor: BORDER_SUBTLE }}
-                      >
-                        <Text style={{ fontFamily: FONT.bodyMedium, fontSize: 13, color: TEXT_HEADING }}>{labelForPalateKey(key)}</Text>
-                      </View>
-                    ))}
-                  </View>
-                ) : (
-                  <Text style={{ fontFamily: FONT.body, fontSize: 15, color: TEXT_TERTIARY }}>Choose {palateLimit} cuisines</Text>
-                )}
-              </GroupRow>
-            </View>
-            {palateError ? (
-              <Text style={{ marginTop: -12, fontFamily: FONT.body, fontSize: 13, color: DANGER }}>{palateError}</Text>
-            ) : null}
-
-            <Text style={{ marginTop: -2, fontFamily: FONT.body, fontSize: 12, lineHeight: 18, color: TEXT_MUTED }}>
-              Current city here is your profile city — separate from the browse city in the top bar. Email, birthdate and
-              gender live in{' '}
-              <Text
-                accessibilityRole="link"
-                onPress={() => router.push(SCREEN_SETTINGS_ACCOUNT_SECURITY)}
-                style={{ textDecorationLine: 'underline', color: TEXT_HEADING }}
               >
-                Settings → Account Security
-              </Text>
-              .
+                <AppIcon name="camera" size={14} color="#FFFFFF" />
+              </View>
+            </Pressable>
+            <Text
+              numberOfLines={1}
+              style={{ fontFamily: FONT.heading, fontSize: 24, lineHeight: 30, color: TEXT_HEADING, paddingHorizontal: 24 }}
+            >
+              {displayName}
             </Text>
-          </ScrollView>
-        </KeyboardAvoidingView>
+          </View>
+
+          <View style={{ paddingHorizontal: 20, gap: 12 }}>
+            <MenuCard
+              icon={<AppIcon name="user" size={22} color={TEXT_HEADING} />}
+              title="Display name"
+              value={row.display_name?.trim() || 'Add your name'}
+              onPress={() => router.push(SCREEN_EDIT_PROFILE_DISPLAY_NAME)}
+            />
+            <MenuCard
+              icon={<AppIcon name="at-sign" size={22} color={TEXT_HEADING} />}
+              title="Username"
+              value={`@${handle || 'member'} · can’t be changed`}
+            />
+            <MenuCard
+              icon={<AppIcon name="edit-2" size={22} color={TEXT_HEADING} />}
+              title="Bio"
+              value={bio || 'Add a short bio'}
+              onPress={() => router.push(SCREEN_EDIT_PROFILE_BIO)}
+            />
+            <MenuCard
+              icon={<BowlIcon size={22} color={TEXT_HEADING} />}
+              title="Palates"
+              value={palates.length ? palates.join(' ') : 'Choose 2 cuisines'}
+              onPress={() => router.push(SCREEN_EDIT_PROFILE_PALATES)}
+            />
+            <MenuCard
+              icon={<AppIcon name="map-pin" size={22} color={TEXT_HEADING} />}
+              title="Locations"
+              value={locations || 'Add your city'}
+              onPress={() => router.push(SCREEN_EDIT_PROFILE_LOCATIONS)}
+            />
+          </View>
+
+          <Text
+            style={{
+              marginTop: 18,
+              paddingHorizontal: 20,
+              fontFamily: FONT.body,
+              fontSize: 12,
+              lineHeight: 18,
+              color: TEXT_MUTED,
+            }}
+          >
+            Email, birthdate and gender live in{' '}
+            <Text
+              accessibilityRole="link"
+              onPress={() => router.push(SCREEN_SETTINGS_ACCOUNT_SECURITY)}
+              style={{ textDecorationLine: 'underline' }}
+            >
+              Settings → Account Security
+            </Text>
+          </Text>
+        </ScrollView>
       )}
 
-      <ProfileCityPickerOverlay
-        visible={activeLocationPicker !== null}
-        title={
-          activeLocationPicker === 'hometown'
-            ? 'Where is your hometown'
-            : 'Where do you currently live'
-        }
-        selectedPlaceId={
-          activeLocationPicker === 'hometown'
-            ? hometownLocation?.googlePlaceId ?? null
-            : currentLocation?.googlePlaceId ?? null
-        }
-        selectedCmsSlug={
-          activeLocationPicker === 'hometown'
-            ? hometownLocation?.cmsSlug ?? null
-            : currentLocation?.cmsSlug ?? null
-        }
-        onSelectCity={handleSelectProfileCity}
-        onClose={handleCloseLocationPicker}
+      <ProfilePhotoSheet
+        visible={photo.sheetOpen}
+        avatarUrl={avatarUrl}
+        hasCustomPhoto={Boolean(avatarUrl)}
+        onTakePhoto={photo.takePhoto}
+        onChooseLibrary={photo.chooseLibrary}
+        onRemove={photo.removePhoto}
+        onClose={photo.closeSheet}
       />
-
-      {/* Design P7: unsaved edits — Discard (dark) or Keep editing (outlined). */}
-      <ModalSheet
-        visible={discardOpen}
-        onClose={() => setDiscardOpen(false)}
-        onClosed={() => {
-          if (!leaveAfterDiscardRef.current) return
-          leaveAfterDiscardRef.current = false
-          router.back()
-        }}
-        accessibilityLabel="Discard changes?"
-        contentStyle={{ gap: 16 }}
-      >
-        <View style={{ gap: 6 }}>
-          <Text accessibilityRole="header" style={{ fontFamily: FONT.heading, fontSize: 22, lineHeight: 28, color: TEXT_HEADING }}>
-            Discard changes?
-          </Text>
-          <Text style={{ fontFamily: FONT.body, fontSize: 14, lineHeight: 21, color: TEXT_MUTED }}>
-            Your edits to {joinLabels(discardFields)} haven’t been saved.
-          </Text>
-        </View>
-        <Button
-          variant="dark"
-          onPress={() => {
-            leaveAfterDiscardRef.current = true
-            setDiscardOpen(false)
-          }}
-        >
-          Discard
-        </Button>
-        <Button variant="outline" onPress={() => setDiscardOpen(false)}>
-          Keep editing
-        </Button>
-      </ModalSheet>
     </View>
   )
 }
 
-/** One row of the Edit profile group (design P5): small label over the value, chevron when tappable. */
-function GroupRow({
-  label,
+/** One Edit profile card: icon circle, title over the current value, chevron (or lock when fixed). */
+function MenuCard({
+  icon,
+  title,
   value,
-  valueColor = TEXT_HEADING,
-  trailing,
   onPress,
-  disabled,
-  last = false,
-  accessibilityHint,
-  children,
 }: {
-  label: string
-  value?: string
-  valueColor?: string
-  trailing?: ReactNode
+  icon: ReactNode
+  title: string
+  value: string
   onPress?: () => void
-  disabled?: boolean
-  last?: boolean
-  accessibilityHint?: string
-  children?: ReactNode
 }): JSX.Element {
   const content = (
     <>
-      <View style={{ flex: 1, minWidth: 0, gap: children ? 6 : 4 }}>
-        <Text style={{ fontFamily: FONT.body, fontSize: 12, color: TEXT_MUTED }}>{label}</Text>
-        {children ?? (
-          <Text numberOfLines={1} style={{ fontFamily: FONT.body, fontSize: 15, lineHeight: 20, color: valueColor }}>
-            {value}
-          </Text>
-        )}
+      <View
+        className="items-center justify-center"
+        style={{
+          width: 52,
+          height: 52,
+          borderRadius: 26,
+          borderWidth: 2,
+          borderColor: BORDER_SUBTLE,
+          backgroundColor: SURFACE_CARD,
+        }}
+      >
+        {icon}
       </View>
-      {trailing}
-      {onPress ? <AppIcon name="chevron-right" size={18} color={TEXT_TERTIARY} /> : null}
+      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+        <Text style={{ fontFamily: FONT.heading, fontSize: 16, color: TEXT_HEADING }}>{title}</Text>
+        <Text numberOfLines={1} ellipsizeMode="tail" style={{ fontFamily: FONT.body, fontSize: 13, color: TEXT_MUTED }}>
+          {value}
+        </Text>
+      </View>
+      <AppIcon
+        name={(onPress ? 'chevron-right' : 'lock') as AppIconName}
+        size={18}
+        color={onPress ? TEXT_HEADING : TEXT_TERTIARY}
+      />
     </>
   )
-  const rowStyle = {
+  const style = {
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
-    gap: 12,
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    borderBottomWidth: last ? 0 : 1,
-    borderBottomColor: BORDER_SUBTLE,
+    gap: 14,
+    paddingTop: 12,
+    paddingBottom: 12,
+    paddingLeft: 12,
+    paddingRight: 16,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    borderColor: BORDER_SUBTLE,
+    backgroundColor: SURFACE_CARD,
   }
   if (!onPress) {
     return (
-      <View accessible accessibilityLabel={`${label}, ${value ?? ''}`} accessibilityHint={accessibilityHint} style={rowStyle}>
+      <View accessible accessibilityLabel={`${title}, ${value}`} style={style}>
         {content}
       </View>
     )
@@ -620,15 +291,13 @@ function GroupRow({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={value ? `${label}, ${value}` : label}
-      accessibilityHint={accessibilityHint}
+      accessibilityLabel={`${title}, ${value}`}
       onPress={() => {
         void Haptics.selectionAsync()
         onPress()
       }}
-      disabled={disabled}
-      className="active:bg-[#EFEFF1]"
-      style={rowStyle}
+      className="active:opacity-80"
+      style={style}
     >
       {content}
     </Pressable>
